@@ -67,6 +67,27 @@ namespace Pocketbars
         public double Radius { get { return (double)GetValue(RadiusProperty); } set { SetValue(RadiusProperty, value); } }
     }
 
+    /// <summary>An endless animation that really ends. WPF lets one that is only taken off its property run on unseen until memory is cleaned up.</summary>
+    class Loop
+    {
+        AnimationClock clock;
+
+        public void Start(Action<AnimationClock> apply, double from, double to, double seconds)
+        {
+            Stop(apply);
+            DoubleAnimation a = new DoubleAnimation(from, to, TimeSpan.FromSeconds(seconds)) { RepeatBehavior = RepeatBehavior.Forever };
+            Timeline.SetDesiredFrameRate(a, 30); // half the usual rate looks the same here
+            apply(clock = a.CreateClock());
+        }
+
+        public void Stop(Action<AnimationClock> apply)
+        {
+            if (clock == null) return;
+            clock.Controller.Remove();
+            apply(clock = null);
+        }
+    }
+
     /// <summary>The scalloped "cookie" shape behind the network name.</summary>
     public class Cookie : FrameworkElement
     {
@@ -74,24 +95,39 @@ namespace Pocketbars
             new FrameworkPropertyMetadata(Brushes.Gray, FrameworkPropertyMetadataOptions.AffectsRender));
         public Brush Fill { get { return (Brush)GetValue(FillProperty); } set { SetValue(FillProperty, value); } }
 
+        /// <summary>Follows the window: true while the user is working in it.</summary>
+        public static readonly DependencyProperty ActiveProperty = DependencyProperty.Register("Active", typeof(bool), typeof(Cookie),
+            new PropertyMetadata(false, (d, e) => ((Cookie)d).Turn()));
+
         readonly RotateTransform turn = new RotateTransform();
+        readonly Loop loop = new Loop();
         bool spinning;
 
         public Cookie()
         {
             RenderTransform = turn;
             RenderTransformOrigin = new Point(0.5, 0.5);
+            SetBinding(ActiveProperty, new System.Windows.Data.Binding("IsActive") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Window), 1), FallbackValue = false });
+            IsVisibleChanged += delegate { Turn(); };
+        }
+
+        /// <summary>Turns only while it is seen in the active window. Otherwise it would redraw all day, even with the window closed.</summary>
+        public bool Turning { get; private set; }
+
+        void Turn()
+        {
+            bool go = spinning && IsVisible && (bool)GetValue(ActiveProperty) && SystemParameters.ClientAreaAnimation;
+            if (go == Turning) return;
+            Turning = go;
+            double at = turn.Angle % 360;
+            turn.Angle = at; // where it stands still, and where it goes on
+            Action<AnimationClock> apply = c => turn.ApplyAnimationClock(RotateTransform.AngleProperty, c);
+            if (go) loop.Start(apply, at, at + 360, 9); else loop.Stop(apply);
         }
 
         public bool Spinning
         {
-            set
-            {
-                value = value && SystemParameters.ClientAreaAnimation;
-                if (value == spinning) return;
-                spinning = value;
-                turn.BeginAnimation(RotateTransform.AngleProperty, value ? new DoubleAnimation(0, 360, TimeSpan.FromSeconds(9)) { RepeatBehavior = RepeatBehavior.Forever } : null);
-            }
+            set { spinning = value; Turn(); }
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -125,7 +161,9 @@ namespace Pocketbars
         {
             Height = 14;
             // Animate only while visible so an idle window costs nothing.
-            IsVisibleChanged += delegate { BeginAnimation(PhaseProperty, IsVisible && SystemParameters.ClientAreaAnimation ? new DoubleAnimation(0, 1, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = RepeatBehavior.Forever } : null); };
+            Loop loop = new Loop();
+            Action<AnimationClock> apply = c => ApplyAnimationClock(PhaseProperty, c);
+            IsVisibleChanged += delegate { if (IsVisible && SystemParameters.ClientAreaAnimation) loop.Start(apply, 0, 1, 1.6); else loop.Stop(apply); };
         }
 
         protected override void OnRender(DrawingContext dc)

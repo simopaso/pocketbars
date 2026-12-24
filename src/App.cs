@@ -21,7 +21,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pocketbars")]
 [assembly: AssemblyProduct("Pocketbars")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace Pocketbars
@@ -37,6 +37,8 @@ namespace Pocketbars
                 if (!isFirst) { show.Set(); return; } // already running: bring that window up instead
 
                 AppSettings.MoveFromOldName();
+                // Drawing without the graphics card saves about 95 MB, and this window is simple enough not to need it.
+                RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(Ui.LoadTheme());
                 app.DispatcherUnhandledException += (s, e) =>
@@ -231,6 +233,7 @@ namespace Pocketbars
             window.Closing += (s, e) => { if (!exiting) { e.Cancel = true; window.Hide(); ShowIcon(); } };
             SystemEvents.UserPreferenceChanged += OnWindowsThemeChanged;
             NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            window.StateChanged += delegate { if (Watched) Poll(); };
             timer.Tick += delegate { Poll(); };
             Application.Current.SessionEnding += delegate { SaveHistory(); };
         }
@@ -328,6 +331,9 @@ namespace Pocketbars
 
         // ---------------------------------------------------------------- status
 
+        /// <summary>True while the window or the panel is on screen. Otherwise only the icon needs the router, so it is asked less often.</summary>
+        bool Watched { get { return PanelOpen || window.IsVisible && window.WindowState != WindowState.Minimized; } }
+
         async void Poll()
         {
             if (polling) return;
@@ -348,9 +354,9 @@ namespace Pocketbars
                 s = await Task.Run(delegate
                 {
                     // On other networks nothing is sent; this only looks at Windows' own list of gateways.
-                    if (follow && !IsNear(address, Gateways())) throw new RouterException("This PC is not connected to the router.");
-                    Dictionary<string, string> r = a.Get(names);
                     own = OwnTraffic(address, out adapters);
+                    if (follow && adapters == "" && !IsNear(address, Gateways())) throw new RouterException("This PC is not connected to the router.");
+                    Dictionary<string, string> r = a.Get(names);
                     if (readDevices) present = a.GetConnected();
                     return r;
                 });
@@ -368,14 +374,14 @@ namespace Pocketbars
                 tray.Update("", 0, false, "Pocketbars - not reachable", false);
                 ShowIcon();
                 // Look less often while away; joining a network triggers a check at once.
-                timer.Interval = TimeSpan.FromSeconds(follow && !window.IsVisible ? 15 : 3);
+                timer.Interval = TimeSpan.FromSeconds(Watched ? 3 : follow ? 15 : 10);
                 return;
             }
             last = s;
             reachable = true;
             if (busy || V(s, "flux_monthly_rx_bytes") == "") usage.Break(); // the counters may be changing by hand
             else usage.AddTotals(DateTime.UtcNow, Format.Number(V(s, "flux_monthly_rx_bytes")), Format.Number(V(s, "flux_monthly_tx_bytes")));
-            timer.Interval = TimeSpan.FromSeconds(spotting ? 1 : 3);
+            timer.Interval = TimeSpan.FromSeconds(!Watched ? 10 : spotting ? 1 : 3);
             signal.Add(DateTime.UtcNow, Format.Number(Dbm(s)));
             if (adapters != ownAdapters) { ownAdapters = adapters; ownUsage.Break(); } // another adapter counts from another start
             if (adapters != "") ownUsage.AddTotals(DateTime.UtcNow, own[0], own[1]);
@@ -398,7 +404,7 @@ namespace Pocketbars
             LookForUpdate();
             if (PanelOpen) { if (withPanel) panelShow(s); else { Poll(); return; } } // just opened: read its numbers too
             if (asked != page) { Poll(); return; } // the page changed meanwhile and needs its own fields
-            if (busy) return; // do not flip controls back while a change is on its way
+            if (busy || !Watched) return; // do not flip controls back while a change is on its way
             foreach (Action<Dictionary<string, string>> act in onStatus.ToList()) act(s);
         }
 

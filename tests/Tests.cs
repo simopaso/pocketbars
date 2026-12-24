@@ -25,7 +25,7 @@ namespace Pocketbars
         static int Main(string[] a)
         {
             root = "127.0.0.1:" + a[1]; // "live" takes a router address instead
-            try { if (a[0] == "api") { Logic(); Api(); } else if (a[0] == "live") Live(a[1], a[2]); else Pages(a[2], a[0]); }
+            try { if (a[0] == "api") { Logic(); Api(); } else if (a[0] == "live") Live(a[1], a[2]); else if (a[0] == "cost") Cost(a[2]); else Pages(a[2], a[0]); }
             catch (Exception ex) { failed++; Console.WriteLine("CRASH " + ex); }
             Console.WriteLine(a[0] + ": " + passed + " passed, " + failed + " failed");
             return failed;
@@ -275,6 +275,54 @@ namespace Pocketbars
             Call(shell, "Exit");
         }
 
+        /// <summary>Prints processor and memory use with only the icon, with the window open and after closing it.</summary>
+        static void Cost(string folder)
+        {
+            RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            Shell shell = Prepare(folder, "dark");
+            AppSettings settings = Get<AppSettings>(shell, "settings");
+            settings.Updates = false;
+            settings.Password = "Test-pass1";
+            shell.Start(true);
+            Wait(3000);
+            Measure("icon only, never opened");
+            Get<Window>(shell, "window").Show();
+            Wait(3000);
+            Measure("Home behind others");
+            Activate(shell, true);
+            Measure("Home in use");
+            Call(shell, "GoTo", "network");
+            Wait(1500);
+            Measure("Network open");
+            Call(shell, "GoTo", "home");
+            Wait(2000);
+            Activate(shell, true);
+            Get<Window>(shell, "window").Close();
+            Wait(3000);
+            Measure("window closed again");
+            Measure("10 seconds later");
+            Measure("20 seconds later");
+            Call(shell, "Exit");
+        }
+
+        /// <summary>As if the window had the focus; tests must not take it from the user.</summary>
+        static Cookie Activate(Shell shell, bool active)
+        {
+            Cookie c = Find<Cookie>(Get<Grid>(shell, "root")).First();
+            c.SetValue(Cookie.ActiveProperty, active);
+            return c;
+        }
+
+        static void Measure(string name)
+        {
+            const int seconds = 10; // at least one poll
+            System.Diagnostics.Process p = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan before = p.TotalProcessorTime;
+            Wait(seconds * 1000);
+            p.Refresh();
+            Console.WriteLine("{0,-26} {1,5:0.0} % of a core {2,5} MB private {3,5} MB in use", name, (p.TotalProcessorTime - before).TotalSeconds / seconds * 100, p.PrivateMemorySize64 >> 20, p.WorkingSet64 >> 20);
+        }
+
         static Shell Prepare(string folder, string theme)
         {
             Directory.CreateDirectory(folder);
@@ -484,6 +532,29 @@ namespace Pocketbars
             Call(shell, "GoTo", "home");
             FieldInfo api = typeof(Shell).GetField("api", Any);
             object real = api.GetValue(shell);
+            Call(shell, "GoTo", "home");
+            Wait(600);
+            Cookie badge = Activate(shell, false);
+            Check("badge rests behind other windows", !badge.Turning);
+            Activate(shell, true);
+            Check("badge turns in use", badge.Turning);
+            DispatcherTimer timer = Get<DispatcherTimer>(shell, "timer");
+            Check("asks often while open", timer.Interval.TotalSeconds == 3);
+            window.Hide();
+            Check("badge stops when closed", !badge.Turning);
+            Call(shell, "Poll");
+            Wait(1000);
+            int drawn = 0;
+            System.Windows.Threading.DispatcherHookEventHandler count = (o, e) => { if (e.Operation.Priority == DispatcherPriority.Render) drawn++; };
+            Dispatcher.CurrentDispatcher.Hooks.OperationCompleted += count;
+            Wait(1000);
+            Dispatcher.CurrentDispatcher.Hooks.OperationCompleted -= count;
+            Check("nothing is drawn when closed: " + drawn, drawn < 10);
+            Check("asks less often when closed", timer.Interval.TotalSeconds == 10);
+            window.Show(); // not Open, which would take the focus from the user
+            Call(shell, "Poll");
+            Wait(400);
+            Check("asks often again", timer.Interval.TotalSeconds == 3);
             window.Hide();
             settings.FollowHotspot = true;
             Wait(400);
@@ -522,6 +593,7 @@ namespace Pocketbars
             Call(again, "LoadHistory");
             Check("history survives", Get<UsageHistory>(again, "usage").Hours.All().Any(x => x.Value[0] == 123456789.5 && x.Value[1] == 42) && Get<HashSet<string>>(again, "known").SetEquals(Get<HashSet<string>>(shell, "known"))
                 && Get<SignalHistory>(again, "signal").All().Count() == Get<SignalHistory>(shell, "signal").All().Count() && Get<Counters>(again, "counters").Days.Count == 1 && Get<Dictionary<string, PresenceHistory>>(again, "devices").Count == Get<Dictionary<string, PresenceHistory>>(shell, "devices").Count);
+            Call(shell, "Poll");
             Wait(4000);
             Check("polling does not write", File.GetLastWriteTimeUtc(file) == written);
             for (int i = 0; i < 5000; i++) Get<HashSet<string>>(again, "known").Add("02:00:00:00:" + i);
