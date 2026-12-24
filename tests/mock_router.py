@@ -50,6 +50,7 @@ class S:  # state
     sms = [dict(id="4", number="+358400000001", content="Thanks, see you at six!", date="26,12,24,15,2,11,+8", tag="1"), dict(id="3", number="0400000001", content="Shall we meet today?", date="26,12,24,14,55,0,+8", tag="2"),
         dict(id="2", number="Example", content="You have used 80% of your data plan. \U0001F4F6", date="26,12,20,9,0,0,+8", tag="0"), dict(id="1", number="+358400000001", content="Hello! \u00c4iti says hi.", date="26,12,19,18,30,0,+8", tag="0")]
 
+SIM = dict(sim_msisdn="+358400000009", sim_iccid="8900000000000001234", sim_imsi="001010000005678")
 def enc(s):
     if not S.key: return ""
     iv = os.urandom(12); c = AESGCM(S.key).encrypt(iv, s.encode(), None)
@@ -82,6 +83,7 @@ def read(cmd, q, ok):
         "GetUpgAutoSetting": lambda: dict(UpgMode="1", UpgIntervalDay="15", UpgRoamPermission="0"), "frequency_support_4g": lambda: {cmd: [1, 3, 7, 8, 20, 28, 38]}, "frequency_support_5g": lambda: {cmd: [1, 3, 28, 78]},
         "network_information": lambda: dict(Lte_bands="3", Lte_fcn="1300", Lte_pci="101", Lte_cell_id="A1B2C3", lte_rsrp="-91", lte_rsrq="-10", lte_rssi="-62", Lte_snr="14.2", lte_tac="1F40", Nr_bands="78", Nr_signal_strength="-95", Nr_pci="55", Nr_snr="11", Nr_fcn="636666", Nr_cell_id=""),
         "neighbor_cell_info": lambda: {cmd: [dict(band="3", earfcn="1300", pci="204", rsrp="-101", rsrq="-14", sinr="3", type="4G")]}, "locked_cell_info": lambda: {cmd: S.locked}}
+    if cmd in SIM: return {cmd: enc(SIM[cmd])}
     if cmd in table: return table[cmd]()
     if cmd.startswith("APN_config") or cmd.startswith("ipv6_APN_config"):
         i = int(cmd.split("config")[1])

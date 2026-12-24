@@ -309,6 +309,15 @@ namespace ZteClient
                 throw new RouterException("The SIM did not accept that PIN.");
         }
 
+        /// <summary>The SIM's state and its numbers, which the router sends encrypted.</summary>
+        public Dictionary<string, string> GetSim()
+        {
+            EnsureLogin();
+            Dictionary<string, string> d = Get("modem_main_state", "sim_pinnumber", "puknumber", "sim_pin_save_flag", "pin_status", "sim_pin_status", "sim_msisdn", "sim_iccid", "sim_imsi");
+            foreach (string name in new[] { "sim_msisdn", "sim_iccid", "sim_imsi" }) d[name] = Decrypt(Val(d, name));
+            return d;
+        }
+
         /// <summary>Unlocks a SIM that is waiting for its PIN, or for its PUK plus a new PIN.</summary>
         public void UnlockSim(string pin, string puk, bool savePin)
         {

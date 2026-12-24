@@ -16,7 +16,7 @@ namespace ZteClient
 
         FrameworkElement SimPage()
         {
-            return Ui.Stack(0, Section(delegate { return Read("modem_main_state", "sim_pin_status", "sim_pinnumber", "puknumber", "sim_pin_save_flag", "pin_status", "msisdn", "sim_imsi", "imsi", "ziccid", "iccid"); }, SimCards), UssdCard());
+            return Ui.Stack(0, Section(delegate { return api.GetSim(); }, SimCards), UssdCard());
         }
 
         UIElement SimCards(Dictionary<string, string> d, Action reload)
@@ -25,8 +25,8 @@ namespace ZteClient
             bool needsPuk = modem == "modem_waitpuk" || left == "0" && pukLeft != "0" && pukLeft != "", needsPin = modem == "modem_waitpin";
             string state = needsPuk ? "Locked. The PUK code is needed." : needsPin ? "Waiting for the PIN code." : modem == "modem_init_complete" ? "Ready"
                 : modem == "modem_sim_undetected" || modem == "modem_undetected" ? "No SIM card" : modem == "modem_sim_destroy" ? "The SIM card does not work." : modem == "modem_imsi_waitnck" ? "Locked to another operator" : Or(modem, "Unknown");
-            Border card = Ui.Card(Heading("SIM card"), Fact("State", state), Fact("Phone number", V(d, "msisdn")), Fact("SIM card number (ICCID)", Mask(Or(V(d, "ziccid"), V(d, "iccid")))),
-                Fact("Subscriber number (IMSI)", Mask(Or(V(d, "sim_imsi"), V(d, "imsi")))));
+            Border card = Ui.Card(Heading("SIM card"), Fact("State", state), Fact("Phone number", V(d, "sim_msisdn")), Fact("SIM card number (ICCID)", Mask(V(d, "sim_iccid"))),
+                Fact("Subscriber number (IMSI)", Mask(V(d, "sim_imsi"))));
 
             PasswordBox pin = new PasswordBox { MaxLength = 8 }, puk = new PasswordBox { MaxLength = 8 }, newPin = new PasswordBox { MaxLength = 8 }, repeat = new PasswordBox { MaxLength = 8 };
             CheckBox keep = Ui.Switch(V(d, "sim_pin_save_flag") == "1");

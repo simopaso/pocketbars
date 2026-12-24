@@ -107,6 +107,8 @@ namespace ZteClient
             Check("time rules", r.GetTimeRules("02:00:00:00:00:11").Single() == "12+21:00,23:00,1");
             Sends("CHILD_MAC_RULE_CLEAR", delegate { r.SetTimeRules("02:00:00:00:00:11", new List<string>(), true); });
 
+            Dictionary<string, string> sim = r.GetSim();
+            Check("sim numbers decrypted", sim["sim_msisdn"] == "+358400000009" && sim["sim_iccid"] == "8900000000000001234" && sim["sim_imsi"] == "001010000005678" && sim["sim_pinnumber"] == "3");
             Sends("ENABLE_PIN", delegate { r.SetPin("enable", "1234", null, true); }, "OldPinNumber", "1234", "sim_pin_save_flag", "1");
             Sends("ENABLE_PIN", delegate { r.SetPin("change", "1234", "4321", false); }, "NewPinNumber", "4321");
             Check("wrong pin", Error(delegate { r.SetPin("disable", "0000", null, false); }) == "RouterException: The SIM did not accept that PIN.");
