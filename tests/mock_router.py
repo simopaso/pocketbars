@@ -60,7 +60,7 @@ def dec(s):
 
 def station(n, ip, i):
     mac = "02:00:00:00:00:%02d" % i
-    return dict(hostname=n, ip_addr=ip, mac_addr=mac, mac_bind_flag="1" if mac in S.fixed else "2")
+    return dict(hostname=n, ip_addr=ip, mac_addr=mac, mac_bind_flag="1" if mac in S.fixed else "2", DLSpeed=str(i * 1000), ULSpeed=str(i * 100))
 
 def read(cmd, q, ok):
     if cmd == "LD": S.ld = os.urandom(16).hex().upper(); return {"LD": S.ld}

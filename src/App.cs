@@ -135,6 +135,10 @@ namespace ZteClient
         int loads;
         bool connected, reachable;
         int unread = -1;
+        readonly UsageHistory usage = new UsageHistory();
+        readonly SignalHistory signal = new SignalHistory();
+        readonly Dictionary<string, UsageHistory> devices = new Dictionary<string, UsageHistory>(StringComparer.OrdinalIgnoreCase);
+        DateTime devicesRead;
         Task<bool> loginTask;
         Dictionary<string, string> last = new Dictionary<string, string>();
 
@@ -145,7 +149,7 @@ namespace ZteClient
         readonly List<Action<Dictionary<string, string>>> onStatus = new List<Action<Dictionary<string, string>>>();
 
         static readonly string[] StatusFields = { "network_provider_fullname", "network_provider", "network_type", "signalbar", "network_lte_rsrp", "Z5g_rsrp", "ppp_status",
-            "battery_vol_percent", "battery_charging", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo" };
+            "battery_vol_percent", "battery_charging", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo", "flux_monthly_rx_bytes", "flux_monthly_tx_bytes" };
 
         public Shell()
         {
@@ -294,13 +298,20 @@ namespace ZteClient
             bool follow = settings.FollowHotspot;
             string address = settings.Address;
             string[] names = StatusFields.Concat(fields).Distinct().ToArray();
+            bool readDevices = !busy && !string.IsNullOrEmpty(a.Password) && (DateTime.UtcNow - devicesRead).TotalSeconds > 5, speedsFailed = false;
+            Dictionary<string, double[]> speeds = null;
             try
             {
                 s = await Task.Run(delegate
                 {
                     // On other networks nothing is sent; this only looks at Windows' own list of gateways.
                     if (follow && !IsNear(address, Gateways())) throw new RouterException("This PC is not connected to the router.");
-                    return a.Get(names);
+                    Dictionary<string, string> r = a.Get(names);
+                    // Device speeds need a login, so with a saved password the app stays logged in.
+                    if (readDevices)
+                        try { speeds = a.GetSpeeds(); }
+                        catch (RouterException) { speedsFailed = true; }
+                    return r;
                 });
                 if (V(s, "model_name") == "") { s = null; error = "The device at " + address + " is not the router."; }
             }
@@ -319,7 +330,26 @@ namespace ZteClient
             }
             last = s;
             reachable = true;
+            if (busy || V(s, "flux_monthly_rx_bytes") == "") usage.Break(); // the counters may be changing by hand
+            else usage.AddTotals(DateTime.UtcNow, Format.Number(V(s, "flux_monthly_rx_bytes")), Format.Number(V(s, "flux_monthly_tx_bytes")));
             timer.Interval = TimeSpan.FromSeconds(3);
+            signal.Add(DateTime.UtcNow, Format.Number(Dbm(s)));
+            if (speedsFailed)
+            {
+                devicesRead = DateTime.UtcNow.AddMinutes(1);
+                // The router refused the saved password. Drop it, because five wrong tries lock the router.
+                if (a.Password == null && settings.Password != null) { settings.Password = null; settings.Save(); }
+            }
+            if (speeds != null)
+            {
+                devicesRead = DateTime.UtcNow;
+                foreach (KeyValuePair<string, double[]> x in speeds)
+                {
+                    if (!devices.ContainsKey(x.Key)) devices[x.Key] = new UsageHistory();
+                    devices[x.Key].AddSpeed(devicesRead, x.Value[0], x.Value[1]);
+                }
+                foreach (string gone in devices.Keys.Where(k => !speeds.ContainsKey(k) && devices[k].LastHour(devicesRead).All(m => m == null)).ToList()) devices.Remove(gone);
+            }
             ShowStatus(s);
             ShowIcon();
             if (asked != page) { Poll(); return; } // the page changed meanwhile and needs its own fields

@@ -138,6 +138,23 @@ namespace ZteClient
                 lan("192.168.1.5", "255.255.255.0", "192.168.1.2", "192.168.1.9"), lan("192.168.1.1", "255.255.255.0", "192.168.1.9", "192.168.1.2"), lan("192.168.1.0", "255.255.255.0", "192.168.1.2", "192.168.1.9") }.All(x => x != null));
             List<string> home = new List<string> { "192.168.85.1" }, other = new List<string> { "10.0.0.1" };
             Check("near the router", Shell.IsNear("192.168.85.1", home) && !Shell.IsNear("192.168.85.1", other) && !Shell.IsNear("192.168.85.1", new List<string>()) && Shell.IsNear("router.example", other));
+            UsageHistory use = new UsageHistory();
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 10, DateTimeKind.Utc);
+            use.AddTotals(t0, 1000, 100); use.AddTotals(t0.AddSeconds(3), 1500, 110); use.AddTotals(t0.AddSeconds(6), 1600, 130); use.AddTotals(t0.AddSeconds(56), 1700, 131);
+            double[][] hour = use.LastHour(t0.AddSeconds(56));
+            Check("usage per minute", hour.Length == 60 && hour[58][0] == 600 && hour[58][1] == 30 && hour[59][0] == 100 && hour[59][1] == 1 && hour[57] == null);
+            use.AddTotals(t0.AddSeconds(59), 5, 1); use.AddTotals(t0.AddSeconds(62), 9e12, 1); use.Break(); use.AddTotals(t0.AddSeconds(64), 1, 1); use.AddTotals(t0.AddMinutes(9), 999, 999);
+            Check("usage ignores resets, corrections and gaps", use.LastHour(t0.AddMinutes(9)).Where(m => m != null).Sum(m => m[0] + m[1]) == 731);
+            Check("usage forgets after an hour", use.LastHour(t0.AddMinutes(61)).All(m => m == null));
+            UsageHistory pace = new UsageHistory();
+            pace.AddSpeed(t0, 100, 10); pace.AddSpeed(t0.AddSeconds(6), 100, 10); pace.AddSpeed(t0.AddSeconds(100), 900, 900);
+            Check("usage from speeds", pace.LastHour(t0.AddSeconds(100)).Where(m => m != null).Sum(m => m[0] + m[1]) == 660);
+            SignalHistory level = new SignalHistory();
+            level.Add(t0, -90); level.Add(t0.AddSeconds(3), -100); level.Add(t0.AddSeconds(6), 0);
+            double[] mean = level.LastHour(t0)[59];
+            Check("signal average", mean[0] / mean[1] == -95);
+            r.GetStations();
+            Check("device speeds", r.GetSpeeds().Count == 3 && r.GetSpeeds()["02:00:00:00:00:11"].SequenceEqual(new[] { 11000.0, 1100.0 }));
             Check("generation", Format.Generation("LTE") == "4G" && Format.Generation("ENDC") == "5G" && Format.Generation("No Service") == "" && Format.Generation("LTE_CA") == "4G+" && Format.Generation("HSPA") == "3G" && Format.Generation("SA") == "5G");
         }
 
@@ -247,6 +264,32 @@ namespace ZteClient
 
             if (part != "clicks")
             {
+                // An hour of made-up use, with ten minutes missing
+                UsageHistory use = Get<UsageHistory>(shell, "usage");
+                DateTime start = DateTime.UtcNow.AddMinutes(-60);
+                double down = 0, up = 0;
+                for (int i = 0; i < 1200; i++)
+                {
+                    int m = i / 20;
+                    down += 4e4 + (m % 13 == 5 ? 1.2e6 : m > 35 && m < 48 ? 6e5 + 3e5 * Math.Sin(m) : 1e5 * (m % 4));
+                    up += 2e4 + (m % 17 == 3 ? 3e5 : 3e4 * (m % 3));
+                    if (m < 8 || m > 17) use.AddTotals(start.AddSeconds(i * 3), down, up);
+                }
+                use.Break();
+                SignalHistory level = Get<SignalHistory>(shell, "signal");
+                Dictionary<string, UsageHistory> devices = Get<Dictionary<string, UsageHistory>>(shell, "devices");
+                UsageHistory phone = devices["02:00:00:00:00:11"] = new UsageHistory(), laptop = devices["02:00:00:00:00:12"] = new UsageHistory();
+                for (int i = 0; i < 60; i++)
+                {
+                    if (i > 7 && i < 18) continue;
+                    level.Add(start.AddMinutes(i), -96 + 9 * Math.Sin(i / 5.0) - (i > 40 && i < 46 ? 14 : 0) + i % 3);
+                    foreach (int second in new[] { 0, 20, 40 })
+                    {
+                        phone.AddSpeed(start.AddSeconds(i * 60 + second), i % 9 * 9e3, i % 7 * 2e3);
+                        laptop.AddSpeed(start.AddSeconds(i * 60 + second), i > 30 ? 9e4 + i % 11 * 3e4 : 5e3, i % 5 * 6e3);
+                    }
+                }
+                phone.Break(); laptop.Break();
                 string theme = part;
                 foreach (string id in Get<Dictionary<string, RadioButton>>(shell, "nav").Keys)
                 {
@@ -315,13 +358,26 @@ namespace ZteClient
             Call(shell, "OnNetworkChanged", null, null);
             Wait(1500);
             Check("icon returns", tray.Visible);
+            // With a saved password the app logs in by itself to read device speeds
+            RouterApi mine = (RouterApi)real;
+            Dictionary<string, UsageHistory> seen = Get<Dictionary<string, UsageHistory>>(shell, "devices");
+            FieldInfo read = typeof(Shell).GetField("devicesRead", Any);
+            Action pollDevices = delegate { read.SetValue(shell, DateTime.MinValue); Call(shell, "Poll"); Wait(900); };
+            mine.Logout();
+            seen.Clear();
+            pollDevices();
+            Check("logs in for device speeds", seen.Count == 3);
+            mine.Logout();
+            mine.Password = "wrong";
+            for (int i = 0; i < 3; i++) pollDevices();
+            Check("a wrong password is tried once", mine.Password == null && settings.Password == null && mine.Get("psw_fail_num_str")["psw_fail_num_str"] == "4");
             settings.Save();
             Check("setting is saved", AppSettings.Load().FollowHotspot);
 
-            // The badge colour follows the signal, and each level lights one more bar
-            Func<int, bool, System.Drawing.Color> badge = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(10, 0); };
-            Check("tray colours", new[] { badge(5, true), badge(2, true), badge(1, true), badge(5, false) }.Distinct().Count() == 4 && badge(3, true) == badge(5, true));
-            Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 17).A == 255); };
+            // The colour follows the signal, and each level lights one more bar
+            Func<int, bool, System.Drawing.Color> tone = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(1, 18); };
+            Check("tray colours", new[] { tone(5, true), tone(2, true), tone(1, true), tone(5, false) }.Distinct().Count() == 4 && tone(3, true) == tone(5, true));
+            Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 18).A == 255); };
             Check("tray bars", Enumerable.Range(0, 6).All(l => lit(l) == l));
             // Tray icon at the sizes Windows uses
             using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 200))

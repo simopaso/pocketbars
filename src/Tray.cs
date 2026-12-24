@@ -1,4 +1,4 @@
-// Notification-area icon: the network in a coloured badge above signal bars, redrawn as they change.
+// Notification-area icon: the network in coloured letters above signal bars, redrawn as they change.
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -78,39 +78,40 @@ namespace ZteClient
         public static Bitmap Draw(int size, string generation, int level, bool connected, bool lightTaskbar)
         {
             Color tone = Tone(level, connected, lightTaskbar);
-            Color ink = lightTaskbar ? Color.White : connected ? Color.FromArgb(0, 40, 30) : Color.FromArgb(30, 34, 32);
             Color faint = lightTaskbar ? Color.FromArgb(70, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
             Bitmap b = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(b))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                // Badge and bars sit on whole pixels so they stay crisp at 16 px.
-                int badge = (int)Math.Round(size * 0.65), textHeight = (int)Math.Round(size * 0.43);
-                Pill(g, tone, 0, 0, size, badge, size * 0.25f);
+                // Letters and bars sit on whole pixels to stay crisp in an icon of only 16 to 32 pixels.
+                int gap = Math.Max(1, size / 16), bar = (size - gap * 4) / 5, left = (size - bar * 5 - gap * 4) / 2;
+                int tallest = (int)Math.Round(size * 0.3), textHeight = size - tallest - gap;
                 if (generation == "")
                 {
                     int dash = Math.Max(2, size / 8);
-                    Pill(g, ink, size * 0.3f, (badge - dash) / 2, size * 0.4f, dash, dash / 2f);
+                    Pill(g, tone, size * 0.25f, (textHeight - dash) / 2, size * 0.5f, dash, dash / 2f);
                 }
                 else
                     using (GraphicsPath path = new GraphicsPath())
                     using (FontFamily family = new FontFamily("Segoe UI"))
-                    using (SolidBrush brush = new SolidBrush(ink))
+                    using (SolidBrush brush = new SolidBrush(tone))
                     using (Matrix m = new Matrix())
                     {
                         path.AddString(generation, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
                         RectangleF box = path.GetBounds();
-                        float scaleY = textHeight / box.Height, scaleX = Math.Min(scaleY, size * 0.78f / box.Width);
-                        m.Translate((size - box.Width * scaleX) / 2, (badge - textHeight) / 2f);
+                        float scaleY = textHeight / box.Height, scaleX = Math.Min(scaleY, size / box.Width);
+                        m.Translate((size - box.Width * scaleX) / 2, 0);
                         m.Scale(scaleX, scaleY);
                         m.Translate(-box.X, -box.Y);
                         path.Transform(m);
                         g.FillPath(brush, path);
                     }
-                int gap = Math.Max(1, size / 16), bar = (size - gap * 4) / 5, left = (size - bar * 5 - gap * 4) / 2, height = (int)Math.Round(size * 0.25);
                 for (int i = 0; i < 5; i++)
-                    Pill(g, i < level && connected ? tone : faint, left + i * (bar + gap), size - height, bar, height, bar / 2f);
+                {
+                    int height = Math.Max(2, (int)Math.Round(tallest * (i + 1) / 5.0));
+                    Pill(g, i < level && connected ? tone : faint, left + i * (bar + gap), size - height, bar, height, Math.Min(bar, height) * 0.35f);
+                }
             }
             return b;
         }
