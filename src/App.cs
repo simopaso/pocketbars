@@ -54,7 +54,7 @@ namespace ZteClient
     /// <summary>App settings. The router password is encrypted for this Windows user (DPAPI).</summary>
     class AppSettings
     {
-        public string Address = "192.168.85.1", Theme = "system", Password;
+        public string Address = "192.168.85.1", Theme = "system", IconStyle = "letters", Password;
         /// <summary>Show the icon only while this PC is connected to the router.</summary>
         public bool FollowHotspot;
 
@@ -74,6 +74,7 @@ namespace ZteClient
                     {
                         case "address": s.Address = value; break;
                         case "theme": s.Theme = value; break;
+                        case "icon": s.IconStyle = value; break;
                         case "follow": s.FollowHotspot = value == "1"; break;
                         case "password": s.Password = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value), null, DataProtectionScope.CurrentUser)); break;
                     }
@@ -91,7 +92,7 @@ namespace ZteClient
         {
             try
             {
-                List<string> lines = new List<string> { "address=" + Address, "theme=" + Theme, "follow=" + (FollowHotspot ? "1" : "0") };
+                List<string> lines = new List<string> { "address=" + Address, "theme=" + Theme, "icon=" + IconStyle, "follow=" + (FollowHotspot ? "1" : "0") };
                 if (Password != null) lines.Add("password=" + Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(Password), null, DataProtectionScope.CurrentUser)));
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 File.WriteAllLines(FilePath, lines);
@@ -137,7 +138,10 @@ namespace ZteClient
         int unread = -1;
         readonly UsageHistory usage = new UsageHistory();
         readonly SignalHistory signal = new SignalHistory();
-        readonly Dictionary<string, UsageHistory> devices = new Dictionary<string, UsageHistory>(StringComparer.OrdinalIgnoreCase);
+        readonly UsageHistory ownUsage = new UsageHistory();
+        string ownAdapters;
+        readonly PresenceHistory watched = new PresenceHistory();
+        readonly Dictionary<string, PresenceHistory> devices = new Dictionary<string, PresenceHistory>(StringComparer.OrdinalIgnoreCase);
         DateTime devicesRead;
         Task<bool> loginTask;
         Dictionary<string, string> last = new Dictionary<string, string>();
@@ -201,7 +205,7 @@ namespace ZteClient
         public void Start(bool hidden)
         {
             api = new RouterApi(settings.Address) { Password = settings.Password };
-            tray = new Tray(Open, ToggleData, Exit);
+            tray = new Tray(Open, ToggleData, Exit) { Style = settings.IconStyle };
             ShowIcon();
             GoTo("home");
             timer.Start();
@@ -298,8 +302,10 @@ namespace ZteClient
             bool follow = settings.FollowHotspot;
             string address = settings.Address;
             string[] names = StatusFields.Concat(fields).Distinct().ToArray();
-            bool readDevices = !busy && !string.IsNullOrEmpty(a.Password) && (DateTime.UtcNow - devicesRead).TotalSeconds > 5, speedsFailed = false;
-            Dictionary<string, double[]> speeds = null;
+            bool readDevices = (DateTime.UtcNow - devicesRead).TotalSeconds > 5;
+            HashSet<string> present = null;
+            string adapters = "";
+            double[] own = null;
             try
             {
                 s = await Task.Run(delegate
@@ -307,10 +313,8 @@ namespace ZteClient
                     // On other networks nothing is sent; this only looks at Windows' own list of gateways.
                     if (follow && !IsNear(address, Gateways())) throw new RouterException("This PC is not connected to the router.");
                     Dictionary<string, string> r = a.Get(names);
-                    // Device speeds need a login, so with a saved password the app stays logged in.
-                    if (readDevices)
-                        try { speeds = a.GetSpeeds(); }
-                        catch (RouterException) { speedsFailed = true; }
+                    own = OwnTraffic(address, out adapters);
+                    if (readDevices) present = a.GetConnected();
                     return r;
                 });
                 if (V(s, "model_name") == "") { s = null; error = "The device at " + address + " is not the router."; }
@@ -334,21 +338,18 @@ namespace ZteClient
             else usage.AddTotals(DateTime.UtcNow, Format.Number(V(s, "flux_monthly_rx_bytes")), Format.Number(V(s, "flux_monthly_tx_bytes")));
             timer.Interval = TimeSpan.FromSeconds(3);
             signal.Add(DateTime.UtcNow, Format.Number(Dbm(s)));
-            if (speedsFailed)
-            {
-                devicesRead = DateTime.UtcNow.AddMinutes(1);
-                // The router refused the saved password. Drop it, because five wrong tries lock the router.
-                if (a.Password == null && settings.Password != null) { settings.Password = null; settings.Save(); }
-            }
-            if (speeds != null)
+            if (adapters != ownAdapters) { ownAdapters = adapters; ownUsage.Break(); } // another adapter counts from another start
+            if (adapters != "") ownUsage.AddTotals(DateTime.UtcNow, own[0], own[1]);
+            if (present != null)
             {
                 devicesRead = DateTime.UtcNow;
-                foreach (KeyValuePair<string, double[]> x in speeds)
+                watched.Add(devicesRead, true);
+                foreach (string mac in present) if (!devices.ContainsKey(mac)) devices[mac] = new PresenceHistory();
+                foreach (string mac in devices.Keys.ToList())
                 {
-                    if (!devices.ContainsKey(x.Key)) devices[x.Key] = new UsageHistory();
-                    devices[x.Key].AddSpeed(devicesRead, x.Value[0], x.Value[1]);
+                    devices[mac].Add(devicesRead, present.Contains(mac));
+                    if (devices[mac].LastHour(devicesRead).All(m => m == null || m[0] == 0)) devices.Remove(mac);
                 }
-                foreach (string gone in devices.Keys.Where(k => !speeds.ContainsKey(k) && devices[k].LastHour(devicesRead).All(m => m == null)).ToList()) devices.Remove(gone);
             }
             ShowStatus(s);
             ShowIcon();
@@ -369,6 +370,42 @@ namespace ZteClient
                     .SelectMany(n => n.GetIPProperties().GatewayAddresses).Select(g => g.Address.ToString()).ToList();
             }
             catch (NetworkInformationException) { return new List<string>(); }
+        }
+
+        static IEnumerable<NetworkInterface> AdaptersTo(string address)
+        {
+            return NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().GatewayAddresses.Any(g => g.Address.ToString() == address));
+        }
+
+        /// <summary>Bytes this PC has received and sent through the router, as counted by Windows. "adapters" is empty when it does not use the router.</summary>
+        static double[] OwnTraffic(string address, out string adapters)
+        {
+            adapters = "";
+            double[] sum = new double[2];
+            try
+            {
+                foreach (NetworkInterface n in AdaptersTo(address))
+                {
+                    IPInterfaceStatistics x = n.GetIPStatistics();
+                    adapters += n.Id;
+                    sum[0] += x.BytesReceived;
+                    sum[1] += x.BytesSent;
+                }
+            }
+            catch (NetworkInformationException) { adapters = ""; }
+            return sum;
+        }
+
+        static List<string> OwnAddresses(string address)
+        {
+            try { return AdaptersTo(address).SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address.ToString()).ToList(); }
+            catch (NetworkInformationException) { return new List<string>(); }
+        }
+
+        /// <summary>This PC's address in the device list. Some firmware does not say who is asking, so then Windows is asked.</summary>
+        public static string FindOwnIp(string fromRouter, IEnumerable<Station> stations, List<string> fromWindows)
+        {
+            return fromRouter != "" ? fromRouter : stations.Select(s => s.Ip).FirstOrDefault(fromWindows.Contains) ?? "";
         }
 
         /// <summary>True if the router is one of the PC's gateways. Anything but a plain IP address cannot be compared, so it counts as near.</summary>

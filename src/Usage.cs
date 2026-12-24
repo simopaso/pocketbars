@@ -53,14 +53,6 @@ namespace ZteClient
             if (seconds > 0 && seconds <= 60 && d >= 0 && u >= 0 && d + u <= seconds * 1e9) Record(utc, d, u);
         }
 
-        /// <summary>Takes the speed right now, in bytes per second, and assumes it held since the last reading.</summary>
-        public void AddSpeed(DateTime utc, double down, double up)
-        {
-            double seconds = (utc - LastTime).TotalSeconds;
-            LastTime = utc;
-            if (seconds > 0 && seconds <= 60) Record(utc, down * seconds, up * seconds);
-        }
-
         /// <summary>The next reading starts afresh, for example because the counters are being changed.</summary>
         public void Break() { LastTime = DateTime.MinValue; }
     }
@@ -69,6 +61,12 @@ namespace ZteClient
     class SignalHistory : History
     {
         public void Add(DateTime utc, double dbm) { if (dbm < 0) Record(utc, dbm, 1); }
+    }
+
+    /// <summary>How often a device was connected when the app looked, stored as hits and looks.</summary>
+    class PresenceHistory : History
+    {
+        public void Add(DateTime utc, bool connected) { Record(utc, connected ? 1 : 0, 1); }
     }
 
     /// <summary>Sixty minutes side by side; tells which one is under the mouse.</summary>
@@ -173,6 +171,26 @@ namespace ZteClient
             if (Hover < 0 || Hour[Hover] == null) return;
             dc.DrawLine(new Pen(Brush("Outline"), 1), new Point(at2(Hover).X, 0), new Point(at2(Hover).X, h));
             dc.DrawEllipse(primary, new Pen(Brush("SurfaceContainer"), 2), at2(Hover), 5, 5);
+        }
+    }
+
+    /// <summary>A thick stretch while a device was connected, a thin line while it was away, dashes where the app was not watching.</summary>
+    class PresenceGraph : HourGraph
+    {
+        protected override void OnRender(DrawingContext dc)
+        {
+            double w = ActualWidth, h = ActualHeight, step = w / History.Minutes, mid = h / 2;
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
+            Brush rest = Brush("OutlineVariant"), primary = Brush("Primary");
+            Func<int, int> kind = k => Hour[k] == null ? 0 : Hour[k][0] == 0 ? 1 : 2;
+            for (int i = 0; i < Hour.Length; i++)
+            {
+                int from = i, is_ = kind(i);
+                while (is_ != 0 && i + 1 < Hour.Length && kind(i + 1) == is_) i++;
+                double thick = is_ == 2 ? 10 : 2;
+                dc.DrawRoundedRectangle(is_ == 2 ? primary : rest, null, new Rect(from * step + 1.5, mid - thick / 2, (i - from + 1) * step - 3, thick), thick / 2, thick / 2);
+            }
+            if (Hover >= 0) dc.DrawRoundedRectangle(Brush("OnSurface"), null, new Rect((Hover + 0.5) * step - 1, 0, 2, h), 1, 1);
         }
     }
 }

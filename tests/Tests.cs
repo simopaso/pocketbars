@@ -146,15 +146,13 @@ namespace ZteClient
             use.AddTotals(t0.AddSeconds(59), 5, 1); use.AddTotals(t0.AddSeconds(62), 9e12, 1); use.Break(); use.AddTotals(t0.AddSeconds(64), 1, 1); use.AddTotals(t0.AddMinutes(9), 999, 999);
             Check("usage ignores resets, corrections and gaps", use.LastHour(t0.AddMinutes(9)).Where(m => m != null).Sum(m => m[0] + m[1]) == 731);
             Check("usage forgets after an hour", use.LastHour(t0.AddMinutes(61)).All(m => m == null));
-            UsageHistory pace = new UsageHistory();
-            pace.AddSpeed(t0, 100, 10); pace.AddSpeed(t0.AddSeconds(6), 100, 10); pace.AddSpeed(t0.AddSeconds(100), 900, 900);
-            Check("usage from speeds", pace.LastHour(t0.AddSeconds(100)).Where(m => m != null).Sum(m => m[0] + m[1]) == 660);
             SignalHistory level = new SignalHistory();
             level.Add(t0, -90); level.Add(t0.AddSeconds(3), -100); level.Add(t0.AddSeconds(6), 0);
             double[] mean = level.LastHour(t0)[59];
             Check("signal average", mean[0] / mean[1] == -95);
-            r.GetStations();
-            Check("device speeds", r.GetSpeeds().Count == 3 && r.GetSpeeds()["02:00:00:00:00:11"].SequenceEqual(new[] { 11000.0, 1100.0 }));
+            Check("connected devices without login", new RouterApi(root).GetConnected().Count == 3);
+            List<Station> two = new List<Station> { new Station { Ip = "192.168.85.2" }, new Station { Ip = "192.168.85.3" } };
+            Check("own address", Shell.FindOwnIp("", two, new List<string> { "10.0.0.1", "192.168.85.3" }) == "192.168.85.3" && Shell.FindOwnIp("192.168.85.2", two, new List<string>()) == "192.168.85.2" && Shell.FindOwnIp("", two, new List<string>()) == "");
             Check("generation", Format.Generation("LTE") == "4G" && Format.Generation("ENDC") == "5G" && Format.Generation("No Service") == "" && Format.Generation("LTE_CA") == "4G+" && Format.Generation("HSPA") == "3G" && Format.Generation("SA") == "5G");
         }
 
@@ -277,19 +275,19 @@ namespace ZteClient
                 }
                 use.Break();
                 SignalHistory level = Get<SignalHistory>(shell, "signal");
-                Dictionary<string, UsageHistory> devices = Get<Dictionary<string, UsageHistory>>(shell, "devices");
-                UsageHistory phone = devices["02:00:00:00:00:11"] = new UsageHistory(), laptop = devices["02:00:00:00:00:12"] = new UsageHistory();
+                Dictionary<string, PresenceHistory> devices = Get<Dictionary<string, PresenceHistory>>(shell, "devices");
+                PresenceHistory phone = devices["02:00:00:00:00:11"] = new PresenceHistory(), laptop = devices["02:00:00:00:00:12"] = new PresenceHistory();
                 for (int i = 0; i < 60; i++)
                 {
                     if (i > 7 && i < 18) continue;
                     level.Add(start.AddMinutes(i), -96 + 9 * Math.Sin(i / 5.0) - (i > 40 && i < 46 ? 14 : 0) + i % 3);
-                    foreach (int second in new[] { 0, 20, 40 })
-                    {
-                        phone.AddSpeed(start.AddSeconds(i * 60 + second), i % 9 * 9e3, i % 7 * 2e3);
-                        laptop.AddSpeed(start.AddSeconds(i * 60 + second), i > 30 ? 9e4 + i % 11 * 3e4 : 5e3, i % 5 * 6e3);
-                    }
+                    Get<PresenceHistory>(shell, "watched").Add(start.AddMinutes(i), true);
+                    phone.Add(start.AddMinutes(i), i < 5 || i > 25 && i < 40 || i > 46);
+                    if (i > 30) laptop.Add(start.AddMinutes(i), true);
                 }
-                phone.Break(); laptop.Break();
+                UsageHistory pc = Get<UsageHistory>(shell, "ownUsage");
+                for (int i = 0; i < 1200; i++) if (i < 160 || i > 350) pc.AddTotals(start.AddSeconds(i * 3), i * 9e4 + 3e6 * Math.Sin(i / 90.0), i * 1.5e4);
+                pc.Break();
                 string theme = part;
                 foreach (string id in Get<Dictionary<string, RadioButton>>(shell, "nav").Keys)
                 {
@@ -337,9 +335,17 @@ namespace ZteClient
             Check("opening a conversation marks it read", Log().Contains("SET_MSG_READ"));
             Picture(view, folder + "/conversation.png", false);
 
+            Tray tray = Get<Tray>(shell, "tray");
+            Call(shell, "GoTo", "app");
+            Wait(300);
+            foreach (string name in new[] { "Pill", "Pixel" })
+            {
+                Click(view, name);
+                Check("icon style " + name, AppSettings.Load().IconStyle == name.ToLowerInvariant() && Get<string>(tray, "style") == name.ToLowerInvariant());
+            }
+
             // Following the hotspot: gone without the router, back with it
             Call(shell, "GoTo", "home");
-            Tray tray = Get<Tray>(shell, "tray");
             FieldInfo api = typeof(Shell).GetField("api", Any);
             object real = api.GetValue(shell);
             window.Hide();
@@ -358,20 +364,9 @@ namespace ZteClient
             Call(shell, "OnNetworkChanged", null, null);
             Wait(1500);
             Check("icon returns", tray.Visible);
-            // With a saved password the app logs in by itself to read device speeds
-            RouterApi mine = (RouterApi)real;
-            Dictionary<string, UsageHistory> seen = Get<Dictionary<string, UsageHistory>>(shell, "devices");
-            FieldInfo read = typeof(Shell).GetField("devicesRead", Any);
-            Action pollDevices = delegate { read.SetValue(shell, DateTime.MinValue); Call(shell, "Poll"); Wait(900); };
-            mine.Logout();
-            seen.Clear();
-            pollDevices();
-            Check("logs in for device speeds", seen.Count == 3);
-            mine.Logout();
-            mine.Password = "wrong";
-            for (int i = 0; i < 3; i++) pollDevices();
-            Check("a wrong password is tried once", mine.Password == null && settings.Password == null && mine.Get("psw_fail_num_str")["psw_fail_num_str"] == "4");
             settings.Save();
+            Dictionary<string, PresenceHistory> seen = Get<Dictionary<string, PresenceHistory>>(shell, "devices");
+            Check("devices are watched", seen.Count == 3 && seen.Values.All(x => x.LastHour(DateTime.UtcNow).Last(m => m != null)[0] > 0));
             Check("setting is saved", AppSettings.Load().FollowHotspot);
 
             // The colour follows the signal, and each level lights one more bar
@@ -380,17 +375,18 @@ namespace ZteClient
             Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 18).A == 255); };
             Check("tray bars", Enumerable.Range(0, 6).All(l => lit(l) == l));
             // Tray icon at the sizes Windows uses
-            using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 200))
+            string[] styles = { "letters", "pill", "pixel" };
+            using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 600))
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(sheet))
             {
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
-                for (int row = 0; row < 2; row++)
+                for (int row = 0; row < 6; row++)
                 {
-                    g.FillRectangle(row == 0 ? System.Drawing.Brushes.Black : System.Drawing.Brushes.WhiteSmoke, 0, row * 100, 700, 100);
+                    g.FillRectangle(row % 2 == 0 ? System.Drawing.Brushes.Black : System.Drawing.Brushes.WhiteSmoke, 0, row * 100, 700, 100);
                     string[] gen = { "5G", "4G", "4G+", "3G", "4G", "" };
                     int[] size = { 16, 16, 20, 24, 32, 16 };
-                    for (int i = 0; i < 6; i++) using (System.Drawing.Bitmap b = Tray.Draw(size[i], gen[i], i == 5 ? 0 : 5 - i, i != 4 && i != 5, row == 1)) g.DrawImage(b, 10 + i * 115, row * 100 + 2, 96, 96);
+                    for (int i = 0; i < 6; i++) using (System.Drawing.Bitmap b = Tray.Draw(size[i], gen[i], i == 5 ? 0 : 5 - i, i != 4 && i != 5, row % 2 == 1, styles[row / 2])) g.DrawImage(b, 10 + i * 115, row * 100 + 2, 96, 96);
                 }
                 sheet.Save(folder + "/tray.png");
             }

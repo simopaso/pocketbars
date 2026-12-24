@@ -498,31 +498,74 @@ namespace ZteClient
             return Section(delegate
             {
                 api.EnsureLogin();
-                return new DeviceData { Stations = api.GetStations(), Acl = api.GetAcl(), OwnIp = api.OwnIp() };
+                List<Station> all = api.GetStations();
+                return new DeviceData { Stations = all, Acl = api.GetAcl(), OwnIp = FindOwnIp(api.OwnIp(), all, OwnAddresses(settings.Address)) };
             }, DeviceCards);
         }
 
+        /// <summary>Minutes a device was connected. Before it was first seen it counts as away, if the app was watching.</summary>
         double[][] DeviceHour(string mac)
         {
-            UsageHistory h;
-            return devices.TryGetValue(mac, out h) ? h.LastHour(DateTime.UtcNow) : new double[History.Minutes][];
+            PresenceHistory h;
+            double[][] all = watched.LastHour(DateTime.UtcNow), own = devices.TryGetValue(mac, out h) ? h.LastHour(DateTime.UtcNow) : all.Select(m => (double[])null).ToArray();
+            return own.Zip(all, (o, w) => o ?? (w == null ? null : new[] { 0.0, w[1] })).ToArray();
         }
 
+        /// <summary>What this PC used, and what is left of the router's total for all other devices.</summary>
+        Border SharedUsageCard()
+        {
+            Func<double[][]> total = delegate { return usage.LastHour(DateTime.UtcNow); };
+            // Windows also counts a little that never leaves the router, so the PC's part is capped at the total.
+            Func<double[][]> mine = delegate { return ownUsage.LastHour(DateTime.UtcNow).Zip(total(), (o, t) => o == null || t == null ? null : new[] { Math.Min(o[0], t[0]), Math.Min(o[1], t[1]) }).ToArray(); };
+            Func<double[][]> others = delegate { return mine().Zip(total(), (o, t) => o == null ? null : new[] { t[0] - o[0], t[1] - o[1] }).ToArray(); };
+            Func<double[][]> scale = delegate { return mine().Concat(others()).Where(m => m != null).ToArray(); };
+            Border card = Ui.Card(Heading("Data used, last hour"));
+            StackPanel rows = (StackPanel)card.Child;
+            foreach (bool me in new[] { true, false })
+            {
+                UsageGraph graph = new UsageGraph { Height = 48, Margin = new Thickness(0, 4, 0, me ? 8 : 4) };
+                Action show;
+                StackPanel legend = UsageLegend(graph, me ? "Data this PC used" : "Data other devices used", me ? mine : others, out show, scale);
+                DockPanel head = GraphHead("", legend);
+                head.Children.RemoveAt(1);
+                head.Children.Add(Ui.Text(me ? "This PC" : "All other devices", "Body"));
+                rows.Children.Add(head);
+                rows.Children.Add(graph);
+                show();
+                onStatus.Add(s => show());
+            }
+            rows.Children.Add(HourAxis());
+            card.Margin = new Thickness(0, 0, 0, 12);
+            return card;
+        }
+
+        /// <summary>Keeps a connection timeline and its text up to date.</summary>
+        StackPanel Presence(Station s)
+        {
+            PresenceGraph graph = new PresenceGraph { Height = 16, Margin = new Thickness(0, 4, 8, 0) };
+            TextBlock text = Ui.Text("", "Hint");
+            int minute = -1;
+            Action show = delegate
+            {
+                double[][] hour = DeviceHour(s.Mac);
+                int on = hour.Count(m => m != null && m[0] > 0), seen = hour.Count(m => m != null);
+                graph.Data = hour;
+                string summary = "Connected " + on + " of the last " + seen + " min";
+                text.Text = minute < 0 ? summary : MinuteName(minute) + "  " + (hour[minute] == null ? "Not recorded" : hour[minute][0] > 0 ? "Connected" : "Not connected");
+                AutomationProperties.SetName(graph, s.Name + ": " + summary);
+            };
+            graph.Hovered = i => { minute = i; show(); };
+            show();
+            onStatus.Add(z => show());
+            return Ui.Stack(0, text, graph);
+        }
         UIElement DeviceCards(DeviceData d, Action reload)
         {
-            StackPanel all = new StackPanel();
+            StackPanel all = Ui.Stack(0, SharedUsageCard());
             StackPanel list = Ui.Stack(6, Ui.Item(d.Stations.Count == 1 ? "1 device connected" : d.Stations.Count + " devices connected", null, Ui.Button("Refresh", "TextButton", reload)));
-            // All graphs share one scale, so the hungry device stands out.
-            Func<double[][]> everyone = delegate { return d.Stations.SelectMany(x => DeviceHour(x.Mac)).Where(m => m != null).ToArray(); };
             foreach (Station x in d.Stations)
             {
                 Station s = x;
-                UsageGraph graph = new UsageGraph { Height = 40, Margin = new Thickness(0, 6, 8, 0) };
-                Action showUsage;
-                StackPanel legend = UsageLegend(graph, s.Name, delegate { return DeviceHour(s.Mac); }, out showUsage, everyone);
-                legend.Margin = new Thickness(0, 0, 8, 0);
-                showUsage();
-                onStatus.Add(z => showUsage());
                 bool own = s.Ip == d.OwnIp;
                 WrapPanel actions = Ui.Buttons(
                     Ui.Button("Rename", "TextButton", delegate { RenameDevice(s, reload); }),
@@ -545,7 +588,7 @@ namespace ZteClient
                         Do(s.Name + " blocked", delegate { api.SetAcl(a); }, reload, reload);
                     });
                 }));
-                Border row = Ui.Card(Ui.Stack(4, GraphHead(s.Name + (own ? " (this PC)" : ""), legend), Ui.Text(s.Ip + (s.FixedIp ? " (fixed)" : "") + "  \u00B7  " + s.Mac + "  \u00B7  " + (s.Cable ? "Cable" : "Wi-Fi"), "Hint"), graph, actions));
+                Border row = Ui.Card(Ui.Stack(4, Ui.Text(s.Name + (own ? " (this PC)" : ""), "Title"), Ui.Text(s.Ip + (s.FixedIp ? " (fixed)" : "") + "  \u00B7  " + s.Mac + "  \u00B7  " + (s.Cable ? "Cable" : "Wi-Fi"), "Hint"), Presence(s), actions));
                 row.Padding = new Thickness(22, 16, 14, 8);
                 row.Margin = new Thickness(0, 0, 0, 6);
                 list.Children.Add(row);

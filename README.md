@@ -22,7 +22,7 @@ Nothing has to be installed. The app asks for the router's admin password once.
 
 ## Your password
 
-The password is saved only if you allow it, in `%APPDATA%\ZteRouterClient`, encrypted for your Windows account. With a saved password the app stays logged in, so it can show each device's data use. The router allows one login at a time: to use its web page, right-click the icon and choose Exit first. The app talks only to the router. The router itself uses plain HTTP, so other parts of the traffic are not encrypted; the app encrypts passwords, PINs and messages the same way the router's own page does.
+The password is saved only if you allow it, in `%APPDATA%\ZteRouterClient`, encrypted for your Windows account. The app talks only to the router. The router itself uses plain HTTP, so other parts of the traffic are not encrypted; the app encrypts passwords, PINs and messages the same way the router's own page does.
 
 ## Tests
 

@@ -14,6 +14,10 @@ namespace ZteClient
         readonly ToolStripMenuItem status = new ToolStripMenuItem("Connecting...") { Enabled = false };
         IntPtr handle;
         string drawn;
+        Action redraw;
+        string style = "letters";
+        /// <summary>"letters", "pill" or "pixel".</summary>
+        public string Style { set { style = value; if (redraw != null) redraw(); } }
 
         public Tray(Action open, Action toggleData, Action exit)
         {
@@ -30,14 +34,15 @@ namespace ZteClient
 
         public void Update(string generation, int level, bool connected, string tip, bool canToggle)
         {
+            redraw = delegate { Update(generation, level, connected, tip, canToggle); };
             bool lightTaskbar = Palette.ReadTheme("SystemUsesLightTheme") == 1;
             int size = SystemInformation.SmallIconSize.Width;
-            string key = generation + level + connected + lightTaskbar + size;
+            string key = style + generation + level + connected + lightTaskbar + size;
             if (key != drawn)
             {
                 drawn = key;
                 IntPtr old = handle;
-                using (Bitmap b = Draw(size, generation, level, connected, lightTaskbar)) handle = b.GetHicon();
+                using (Bitmap b = Draw(size, generation, level, connected, lightTaskbar, style)) handle = b.GetHicon();
                 icon.Icon = Icon.FromHandle(handle);
                 if (old != IntPtr.Zero) DestroyIcon(old);
             }
@@ -75,7 +80,7 @@ namespace ZteClient
             }
         }
 
-        public static Bitmap Draw(int size, string generation, int level, bool connected, bool lightTaskbar)
+        public static Bitmap Draw(int size, string generation, int level, bool connected, bool lightTaskbar, string style = "letters")
         {
             Color tone = Tone(level, connected, lightTaskbar);
             Color faint = lightTaskbar ? Color.FromArgb(70, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
@@ -84,38 +89,64 @@ namespace ZteClient
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                // Letters and bars sit on whole pixels to stay crisp in an icon of only 16 to 32 pixels.
-                int gap = Math.Max(1, size / 16), bar = (size - gap * 4) / 5, left = (size - bar * 5 - gap * 4) / 2;
-                int tallest = (int)Math.Round(size * 0.3), textHeight = size - tallest - gap;
-                if (generation == "")
+                // Everything sits on whole pixels to stay crisp in an icon of only 16 to 32 pixels.
+                int gap = Math.Max(1, size / 16);
+                if (style == "pixel")
                 {
-                    int dash = Math.Max(2, size / 8);
-                    Pill(g, tone, size * 0.25f, (textHeight - dash) / 2, size * 0.5f, dash, dash / 2f);
+                    // Like the status bar of a Pixel phone: four rising bars in one colour.
+                    Bars(g, size, 4, (int)Math.Ceiling(level * 0.8), connected, lightTaskbar ? Color.FromArgb(24, 24, 24) : Color.White, faint, 0.28, size);
+                    return b;
                 }
-                else
-                    using (GraphicsPath path = new GraphicsPath())
-                    using (FontFamily family = new FontFamily("Segoe UI"))
-                    using (SolidBrush brush = new SolidBrush(tone))
-                    using (Matrix m = new Matrix())
-                    {
-                        path.AddString(generation, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
-                        RectangleF box = path.GetBounds();
-                        float scaleY = textHeight / box.Height, scaleX = Math.Min(scaleY, size / box.Width);
-                        m.Translate((size - box.Width * scaleX) / 2, 0);
-                        m.Scale(scaleX, scaleY);
-                        m.Translate(-box.X, -box.Y);
-                        path.Transform(m);
-                        g.FillPath(brush, path);
-                    }
-                for (int i = 0; i < 5; i++)
+                if (style == "pill")
                 {
-                    int height = Math.Max(2, (int)Math.Round(tallest * (i + 1) / 5.0));
-                    Pill(g, i < level && connected ? tone : faint, left + i * (bar + gap), size - height, bar, height, Math.Min(bar, height) * 0.35f);
+                    int flat = Math.Max(2, (int)Math.Round(size * 0.15)), badge = size - flat - gap, inset = Math.Max(1, (int)Math.Round(size * 0.1));
+                    Pill(g, tone, 0, 0, size, badge, size * 0.2f);
+                    Label(g, generation, lightTaskbar ? Color.White : Color.FromArgb(0, 20, 14), size, gap, inset, badge - inset * 2);
+                    Bars(g, size, 5, level, connected, tone, faint, 1, flat);
+                    return b;
                 }
+                int tallest = (int)Math.Round(size * 0.3);
+                Label(g, generation, tone, size, 0, 0, size - tallest - gap);
+                Bars(g, size, 5, level, connected, tone, faint, 0.2, tallest);
             }
             return b;
         }
 
+        /// <summary>The network name, or a dash without one, as large as the space allows.</summary>
+        static void Label(Graphics g, string text, Color color, int size, int side, int top, int height)
+        {
+            if (text == "")
+            {
+                int dash = Math.Max(2, size / 8);
+                Pill(g, color, size * 0.25f, top + (height - dash) / 2, size * 0.5f, dash, dash / 2f);
+                return;
+            }
+            using (GraphicsPath path = new GraphicsPath())
+            using (FontFamily family = new FontFamily("Segoe UI"))
+            using (SolidBrush brush = new SolidBrush(color))
+            using (Matrix m = new Matrix())
+            {
+                path.AddString(text, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
+                RectangleF box = path.GetBounds();
+                float scaleY = height / box.Height, scaleX = Math.Min(scaleY, (size - side * 2) / box.Width);
+                m.Translate((size - box.Width * scaleX) / 2, top);
+                m.Scale(scaleX, scaleY);
+                m.Translate(-box.X, -box.Y);
+                path.Transform(m);
+                g.FillPath(brush, path);
+            }
+        }
+
+        /// <summary>Signal bars along the bottom, from "lowest" (a share of the tallest) up to the tallest.</summary>
+        static void Bars(Graphics g, int size, int count, int level, bool connected, Color on, Color off, double lowest, int tallest)
+        {
+            int gap = Math.Max(1, size / 16), bar = (size - gap * (count - 1)) / count, left = (size - bar * count - gap * (count - 1)) / 2;
+            for (int i = 0; i < count; i++)
+            {
+                int height = Math.Max(2, (int)Math.Round(tallest * (lowest + (1 - lowest) * i / (count - 1))));
+                Pill(g, i < level && connected ? on : off, left + i * (bar + gap), size - height, bar, height, Math.Min(bar, height) * 0.35f);
+            }
+        }
         [DllImport("user32.dll")]
         static extern bool DestroyIcon(IntPtr handle);
 

@@ -181,15 +181,10 @@ namespace ZteClient
             }).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
-        /// <summary>Bytes per second down and up for each device, by MAC address.</summary>
-        public Dictionary<string, double[]> GetSpeeds()
+        /// <summary>MAC addresses of the devices that are connected now. Does not need a login.</summary>
+        public HashSet<string> GetConnected()
         {
-            EnsureLogin();
-            Dictionary<string, double[]> result = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
-            foreach (string list in new[] { "station_list", "lan_station_list" })
-                foreach (Dictionary<string, string> d in GetList(list, list))
-                    if (Val(d, "DLSpeed") != "" && Val(d, "mac_addr") != "") result[Val(d, "mac_addr")] = new[] { Format.Number(Val(d, "DLSpeed")), Format.Number(Val(d, "ULSpeed")) };
-            return result;
+            return new HashSet<string>(new[] { "station_list", "lan_station_list" }.SelectMany(x => GetList(x, x)).Select(d => Val(d, "mac_addr")).Where(m => m != ""), StringComparer.OrdinalIgnoreCase);
         }
 
         public WifiInfo GetWifi()

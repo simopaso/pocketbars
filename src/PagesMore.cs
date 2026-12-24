@@ -534,6 +534,24 @@ namespace ZteClient
         {
             Segments theme = new Segments("Colours", new Choice("Same as Windows", "system"), new Choice("Light", "light"), new Choice("Dark", "dark")) { Value = settings.Theme };
             theme.Picked = v => { settings.Theme = v; Snack(settings.Save()); ApplyTheme(); };
+            // The preview shows the current signal at twice the usual size.
+            System.Windows.Controls.Image preview = new System.Windows.Controls.Image { Width = 40, Height = 40, SnapsToDevicePixels = true };
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(preview, System.Windows.Media.BitmapScalingMode.HighQuality);
+            Action showPreview = delegate
+            {
+                using (System.Drawing.Bitmap b = Tray.Draw(80, Format.Generation(V(last, "network_type")), (int)Format.Number(V(last, "signalbar")), connected, !Palette.IsDark, settings.IconStyle))
+                using (System.IO.MemoryStream m = new System.IO.MemoryStream())
+                {
+                    b.Save(m, System.Drawing.Imaging.ImageFormat.Png);
+                    m.Position = 0;
+                    preview.Source = System.Windows.Media.Imaging.BitmapFrame.Create(m, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                }
+            };
+            showPreview();
+            onStatus.Add(s => showPreview());
+            System.Windows.Automation.AutomationProperties.SetName(preview, "Preview of the icon");
+            Segments style = new Segments("Icon style", new Choice("Letters", "letters"), new Choice("Pill", "pill"), new Choice("Pixel", "pixel")) { Value = settings.IconStyle };
+            style.Picked = v => { settings.IconStyle = v; tray.Style = v; showPreview(); Snack(settings.Save()); };
             CheckBox start = Ui.Switch(AppSettings.StartsWithWindows);
             start.Click += delegate { AppSettings.StartsWithWindows = start.IsChecked == true; };
             CheckBox follow = Ui.Switch(settings.FollowHotspot);
@@ -556,6 +574,7 @@ namespace ZteClient
                 ShowIcon();
             };
             return Ui.Stack(0, Ui.Card(Heading("Colours"), theme),
+                Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("Letters and Pill show the network and change colour with the signal. Pixel shows only signal bars, like a Pixel phone.", "Hint")),
                 Ui.Card(Heading("Notification area"), Ui.Item("Start and stop with the hotspot", "The icon appears when this PC connects to the router and disappears when it leaves.", follow),
                     Ui.Item("Start with Windows", "Only the signal icon shows until you click it.", start),
                     Ui.Text("Closing the window keeps the icon running. To quit, right-click the icon and choose Exit.", "Hint")),

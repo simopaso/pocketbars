@@ -60,7 +60,7 @@ def dec(s):
 
 def station(n, ip, i):
     mac = "02:00:00:00:00:%02d" % i
-    return dict(hostname=n, ip_addr=ip, mac_addr=mac, mac_bind_flag="1" if mac in S.fixed else "2", DLSpeed=str(i * 1000), ULSpeed=str(i * 100))
+    return dict(hostname=n, ip_addr=ip, mac_addr=mac, mac_bind_flag="1" if mac in S.fixed else "2")
 
 def read(cmd, q, ok):
     if cmd == "LD": S.ld = os.urandom(16).hex().upper(); return {"LD": S.ld}
@@ -68,11 +68,12 @@ def read(cmd, q, ok):
     if cmd == "loginfo": return {"loginfo": "ok" if ok else ""}
     if cmd == "psw_fail_num_str": return {cmd: str(S.fails)}
     if cmd in PUBLIC: return {cmd: PUBLIC[cmd]}
+    if cmd == "station_list": return {cmd: [station("Phone", "192.168.0.102", 11), station("Laptop", "192.168.0.101", 12)]}
+    if cmd == "lan_station_list": return {cmd: [station("Desktop", "192.168.0.103", 13)]}
     if not ok: return {cmd: ""}
     table = {
         "web_crt_get": lambda: {"result": PEM}, "ConnectionMode": lambda: dict(connectionMode=PRIVATE.get("ConnectionMode", "auto_dial"), autoConnectWhenRoaming=PRIVATE.get("dial_roam_setting_option", "off")),
         "hostNameList": lambda: {"devices": [dict(mac=m, hostname=n) for m, n in S.names.items()]},
-        "station_list": lambda: {cmd: [station("Phone", "192.168.0.102", 11), station("Laptop", "192.168.0.101", 12)]}, "lan_station_list": lambda: {cmd: [station("Desktop", "192.168.0.103", 13)]},
         "queryWiFiModuleSwitch": lambda: {"WiFiModuleSwitch": S.module},
         "queryAccessPointInfo": lambda: {"ResponseList": [dict(S.wifi, Password=enc(b64(S.wifi["Password"])), ChipIndex=c, AccessPointIndex="0", QrImageUrl="/img/qr.png", AccessPointSwitchStatus="1" if S.band == "chip%d" % (int(c) + 1) else "0") for c in "01"]},
         "sms_data_total": lambda: {"messages": [dict(m, number=enc(b64(m["number"])), content=enc(b64(m["content"]))) for m in S.sms]},
