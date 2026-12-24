@@ -318,6 +318,11 @@ namespace ZteClient
             settings.Save();
             Check("setting is saved", AppSettings.Load().FollowHotspot);
 
+            // The badge colour follows the signal, and each level lights one more bar
+            Func<int, bool, System.Drawing.Color> badge = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(10, 0); };
+            Check("tray colours", new[] { badge(5, true), badge(2, true), badge(1, true), badge(5, false) }.Distinct().Count() == 4 && badge(3, true) == badge(5, true));
+            Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 17).A == 255); };
+            Check("tray bars", Enumerable.Range(0, 6).All(l => lit(l) == l));
             // Tray icon at the sizes Windows uses
             using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 200))
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(sheet))
