@@ -1,0 +1,337 @@
+// Runs the client and the real window against tests/mock_router.py. Usage: ZteRouter.exe api|light|dark|clicks <port> [picture folder]
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace ZteClient
+{
+    static class Tests
+    {
+        static int failed, passed;
+        static string root;
+
+        [STAThread]
+        static int Main(string[] a)
+        {
+            root = "127.0.0.1:" + a[1]; // "live" takes a router address instead
+            try { if (a[0] == "api") Api(); else if (a[0] == "live") Live(a[1], a[2]); else Pages(a[2], a[0]); }
+            catch (Exception ex) { failed++; Console.WriteLine("CRASH " + ex); }
+            Console.WriteLine(a[0] + ": " + passed + " passed, " + failed + " failed");
+            return failed;
+        }
+
+        static void Check(string name, bool ok) { if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + name); } }
+
+        static string Log() { using (WebClient w = new WebClient { Proxy = null, Encoding = System.Text.Encoding.UTF8 }) return w.DownloadString("http://" + root + "/_log"); }
+
+        /// <summary>Runs a change and checks that the router received this command with these values.</summary>
+        static void Sends(string goformId, Action work, params string[] expected)
+        {
+            Log();
+            string error = null;
+            try { work(); } catch (RouterException ex) { error = ex.Message; }
+            string raw = Log();
+            object[] log = (object[])new JavaScriptSerializer().DeserializeObject(raw);
+            bool ok = error == null && log.Cast<object[]>().Any(e => (string)e[0] == goformId && Enumerable.Range(0, expected.Length / 2).All(i =>
+            { object v; return ((Dictionary<string, object>)e[1]).TryGetValue(expected[i * 2], out v) && (string)v == expected[i * 2 + 1]; }));
+            Check(goformId + " " + error + (ok ? "" : " got " + raw), ok);
+        }
+
+        static string Error(Action work) { try { work(); return null; } catch (RouterException ex) { return ex.GetType().Name + ": " + ex.Message; } }
+
+        static void Api()
+        {
+            RouterApi r = new RouterApi(root) { PollDelay = 5 };
+            Check("status without login", RouterApi.Val(r.Get("network_type", "signalbar"), "signalbar") == "4");
+            Check("asks for a password", (Error(delegate { r.GetWifi(); }) ?? "").StartsWith("LoginException"));
+            r.Password = "wrong";
+            string e = Error(delegate { r.Login(); });
+            Check("wrong password: " + e, e == "LoginException: Wrong password. Attempts left: 4.");
+            Check("wrong password is forgotten", r.Password == null);
+            r.Password = "Test-pass1";
+            Check("login", Error(delegate { r.Login(); }) == null);
+
+            WifiInfo w = r.GetWifi();
+            Check("wifi read", w.Password == "wifi-secret" && w.Band == "chip2" && w.Ssid == "Example Wi-Fi" && !w.Hidden);
+            w.Password = "new & secret+1"; w.Ssid = "K\u00E4ytt\u00F6 & 1"; w.Hidden = true;
+            Sends("setAccessPointInfo", delegate { r.SetWifi(w); }, "SSID", w.Ssid, "ApBroadcastDisabled", "1", "EncrypType", "CCMP");
+            Check("wifi round trip", r.GetWifi().Password == "new & secret+1");
+            Sends("switchWiFiChip", delegate { r.SetWifiBand("chip1"); }, "ChipEnum", "chip1");
+            Sends("switchWiFiModule", delegate { r.SetWifiBand("0"); }, "SwitchOption", "0");
+            Check("wifi off", r.GetWifi().Band == "0");
+            Check("qr", r.Download("/img/qr.png").Length > 60);
+
+            List<Sms> sms = r.GetMessages();
+            Check("sms read", sms.Count == 4 && sms[0].IsUnread && sms[0].Number == "+358400000001" && sms[2].Content.EndsWith("\U0001F4F6") && sms[0].Time == "2026-12-24 15:02");
+            Sends("SEND_SMS", delegate { r.SendSms("+358401", "Hei \u00E4"); }, "Number", "+358401", "MessageBody", "00480065006900200" + "0E4", "encode_type", "GSM7_default");
+            Sends("SEND_SMS", delegate { r.SendSms("+358401", "\u4E2D"); }, "encode_type", "UNICODE");
+            Sends("SET_MSG_READ", delegate { r.MarkRead(new[] { "4" }); }, "msg_id", "4;", "tag", "0");
+            Sends("DELETE_SMS", delegate { r.DeleteSms(new[] { "1", "2" }); }, "msg_id", "1;2;");
+            Check("sms deleted", r.GetMessages().Count == 2);
+            Sends("SET_MESSAGE_CENTER", delegate { r.SetSmsCentre("+35850"); }, "MessageCenter", "+35850", "save_time", "largest");
+            UssdReply u = r.SendUssd("*100#", false);
+            Check("ussd", u.Text == "Balance 5 e. 1: More" && u.WantsAnswer);
+            Sends("USSD_PROCESS", delegate { r.SendUssd("1", true); }, "USSD_operator", "ussd_reply", "USSD_reply_number", "1");
+            Sends("USSD_PROCESS", delegate { r.CancelUssd(); }, "USSD_operator", "ussd_cancel");
+
+            ApnState apn = r.GetApns();
+            Check("apn read", apn.Auto && apn.Profiles.Count == 1 && apn.Profiles[0].Password == "apn-secret" && apn.Profiles[0].Address == "work.example" && apn.Profiles[0].Auth == "chap");
+            Sends("APN_PROC_EX", delegate { r.SaveApn(new Apn { Index = 1, Name = "Own", Address = "own.example", Password = "x+y" }); }, "profile_name", "Own", "apn_ppp_passwd", "x+y", "index", "1");
+            apn = r.GetApns();
+            Check("apn saved", apn.Profiles.Count == 2 && apn.Profiles[1].Password == "x+y");
+            Sends("APN_PROC_EX", delegate { r.UseApn(apn.Profiles[1]); }, "apn_action", "set_default", "index", "1");
+            Check("apn used", !r.GetApns().Auto && r.GetApns().CurrentName == "Own");
+            Sends("APN_PROC_EX", delegate { r.UseAutomaticApn(); }, "apn_mode", "auto");
+            Sends("APN_PROC_EX", delegate { r.DeleteApn(1); }, "apn_action", "delete");
+            List<Operator> ops = r.ScanOperators();
+            Check("operators", ops.Count == 3 && ops[0].StateText == "Current" && ops[1].Generation == "5G" && ops[1].Code == "24405");
+            Sends("SET_NETWORK", delegate { r.RegisterOperator(ops[1]); }, "NetworkNumber", "24405", "Rat", "12");
+
+            List<Station> st = r.GetStations();
+            Check("devices", st.Count == 3 && st.Single(s => s.Name == "Desktop").Cable && st.Single(s => s.Name == "Laptop").FixedIp);
+            Acl acl = r.GetAcl();
+            acl.Blocked.Add(new KeyValuePair<string, string>("02:00:00:00:00:11", "Phone"));
+            Sends("setDeviceAccessControlList", delegate { r.SetAcl(acl); }, "AclMode", "2", "BlackMacList", "02:00:00:00:00:99;02:00:00:00:00:11;", "BlackNameList", "Old tablet;Phone;");
+            Sends("CHILD_MAC_RULE_ADD", delegate { r.SetTimeRules("02:00:00:00:00:11", new List<string> { "12+21:00,23:00,1" }, false); }, "child_mac_rule_info", "02:00:00:00:00:11;12+21:00,23:00,1;");
+            Check("time rules", r.GetTimeRules("02:00:00:00:00:11").Single() == "12+21:00,23:00,1");
+            Sends("CHILD_MAC_RULE_CLEAR", delegate { r.SetTimeRules("02:00:00:00:00:11", new List<string>(), true); });
+
+            Sends("ENABLE_PIN", delegate { r.SetPin("enable", "1234", null, true); }, "OldPinNumber", "1234", "sim_pin_save_flag", "1");
+            Sends("ENABLE_PIN", delegate { r.SetPin("change", "1234", "4321", false); }, "NewPinNumber", "4321");
+            Check("wrong pin", Error(delegate { r.SetPin("disable", "0000", null, false); }) == "RouterException: The SIM did not accept that PIN.");
+            Sends("ENTER_PIN", delegate { r.UnlockSim("1234", null, true); }, "PinNumber", "1234");
+            Sends("ENTER_PUK", delegate { r.UnlockSim("1234", "12345678", false); }, "PUKNumber", "12345678");
+            Sends("DHCP_SETTING", delegate { r.SetLan("192.168.1.1", "255.255.255.0", true, "192.168.1.100", "192.168.1.200", "24", true); }, "lanDhcpType", "SERVER", "mac_ip_reset", "1");
+            Check("update check", r.CheckForUpdate() == "TEST_B11");
+            Sends("REBOOT_DEVICE", delegate { r.SetAndRestart("NR_BAND_LOCK", "nr_band_lock", "28,78"); });
+            Sends("SHUTDOWN_DEVICE", r.Shutdown);
+            Sends("RESTORE_FACTORY_SETTINGS_EXTEND", delegate { r.FactoryReset(false); }, "delete_user_data", "0");
+            Check("refusal is reported", Error(delegate { r.Set("NO_SUCH_THING"); }) == "RouterException: The router rejected the change (failure).");
+
+            using (WebClient c = new WebClient { Proxy = null }) c.DownloadString("http://" + root + "/_expire");
+            Check("logs in again when the session ends", Error(delegate { r.GetWifi(); }) == null);
+            Check("old password checked", Error(delegate { r.ChangePassword("nope", "Another1"); }) != null);
+            Sends("CHANGE_PASSWORD", delegate { r.ChangePassword("Test-pass1", "Another-1"); }, "newPassword", "Another-1");
+            Check("works after password change", Error(delegate { r.GetWifi(); }) == null);
+            Sends("LOGOUT", r.Logout);
+            // Several threads share one session in the app
+            Parallel.For(0, 24, i => { if (i % 3 == 0) r.Set("SET_DEVICE_MTU", "mtu", "1500", "tcp_mss", "1460"); else if (i % 3 == 1) r.GetMessages(); else r.Get("signalbar"); });
+            Check("parallel use", true);
+            Check("unreachable", Error(delegate { new RouterApi("127.0.0.1:1").Get("x"); }) == "RouterException: Cannot reach the router at http://127.0.0.1:1.");
+
+            Func<string, string, string, string, string> lan = (ip, mask, s, f) => Shell.CheckLan(ip, mask, true, s, f, "24");
+            Check("lan ok", lan("192.168.1.1", "255.255.255.0", "192.168.1.2", "192.168.1.254") == null && lan("10.0.0.1", "255.0.0.0", "10.0.0.2", "10.9.0.1") == null && lan("172.16.0.1", "255.255.0.0", "172.16.0.2", "172.16.4.1") == null);
+            Check("lan refused", new[] { lan("8.8.8.8", "255.255.255.0", "8.8.8.9", "8.8.8.10"), lan("192.168.1.1", "255.0.255.0", "192.168.1.2", "192.168.1.3"), lan("192.168.1.1", "255.255.255.0", "192.168.2.2", "192.168.2.3"),
+                lan("192.168.1.5", "255.255.255.0", "192.168.1.2", "192.168.1.9"), lan("192.168.1.1", "255.255.255.0", "192.168.1.9", "192.168.1.2"), lan("192.168.1.0", "255.255.255.0", "192.168.1.2", "192.168.1.9") }.All(x => x != null));
+            List<string> home = new List<string> { "192.168.85.1" }, other = new List<string> { "10.0.0.1" };
+            Check("near the router", Shell.IsNear("192.168.85.1", home) && !Shell.IsNear("192.168.85.1", other) && !Shell.IsNear("192.168.85.1", new List<string>()) && Shell.IsNear("router.example", other));
+            Check("generation", Format.Generation("LTE") == "4G" && Format.Generation("ENDC") == "5G" && Format.Generation("No Service") == "" && Format.Generation("LTE_CA") == "4G+" && Format.Generation("HSPA") == "3G" && Format.Generation("SA") == "5G");
+        }
+
+        // ---------------------------------------------------------------- the window itself
+
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        static T Get<T>(object o, string field) { return (T)o.GetType().GetField(field, Any).GetValue(o); }
+        static object Call(object o, string method, params object[] args) { return o.GetType().GetMethods(Any).First(m => m.Name == method && m.GetParameters().Length == args.Length).Invoke(o, args); }
+
+        static void Wait(int ms)
+        {
+            DispatcherFrame f = new DispatcherFrame();
+            DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            t.Tick += delegate { t.Stop(); f.Continue = false; };
+            t.Start();
+            Dispatcher.PushFrame(f);
+        }
+
+        static IEnumerable<T> Find<T>(DependencyObject o) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+            {
+                DependencyObject c = VisualTreeHelper.GetChild(o, i);
+                if (c is T) yield return (T)c;
+                foreach (T x in Find<T>(c)) yield return x;
+            }
+        }
+
+        static void Picture(FrameworkElement e, string file, bool full)
+        {
+            e.UpdateLayout();
+            int w = (int)e.ActualWidth, h = (int)Math.Ceiling(e.ActualHeight);
+            DrawingVisual v = new DrawingVisual();
+            using (DrawingContext dc = v.RenderOpen())
+            {
+                dc.DrawRectangle((Brush)Application.Current.Resources["Surface"], null, new Rect(0, 0, w, h));
+                dc.DrawRectangle(new VisualBrush(e) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, w, h));
+            }
+            RenderTargetBitmap b = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            b.Render(v);
+            PngBitmapEncoder p = new PngBitmapEncoder();
+            p.Frames.Add(BitmapFrame.Create(b));
+            using (FileStream s = File.Create(file)) p.Save(s);
+        }
+
+        static void Click(DependencyObject from, string text)
+        {
+            ButtonBase b = Find<ButtonBase>(from).FirstOrDefault(x => x.IsVisible && (x.Content as string == text || System.Windows.Automation.AutomationProperties.GetName(x) == text));
+            Check("button " + text, b != null);
+            if (b == null) return;
+            if (b is ToggleButton) ((ToggleButton)b).IsChecked = !(((ToggleButton)b).IsChecked == true) || b is RadioButton;
+            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Wait(250);
+        }
+
+        /// <summary>Shows the home page of a real router. Only reads public status, never logs in.</summary>
+        static void Live(string address, string folder)
+        {
+            root = address;
+            Shell shell = Prepare(folder, "system");
+            shell.Start(true);
+            Wait(4000);
+            Check("status arrives", Get<Dictionary<string, string>>(shell, "last").Count > 5);
+            Picture(Get<Grid>(shell, "root"), folder + "/live.png", false);
+            Call(shell, "Exit");
+        }
+
+        static Shell Prepare(string folder, string theme)
+        {
+            Directory.CreateDirectory(folder);
+            Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources.MergedDictionaries.Add(Ui.LoadTheme());
+            app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Check("no crash: " + e.Exception, false); };
+            Shell shell = new Shell();
+            AppSettings settings = Get<AppSettings>(shell, "settings");
+            settings.Address = root;
+            settings.Theme = theme;
+            Window window = Get<Window>(shell, "window");
+            window.ShowActivated = false;
+            window.ShowInTaskbar = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = -4000;
+            if (theme == "system") { window.Show(); }
+            Call(shell, "ApplyTheme");
+            return shell;
+        }
+
+        static void Pages(string folder, string part)
+        {
+            Shell shell = Prepare(folder, part);
+            Window window = Get<Window>(shell, "window");
+            AppSettings settings = Get<AppSettings>(shell, "settings");
+            Grid view = Get<Grid>(shell, "root");
+
+            shell.Start(false); // no saved password, so this asks for one
+            Wait(700);
+            if (part == "light") Picture(view, folder + "/login.png", false);
+            PasswordBox pw = Find<PasswordBox>(view).First();
+            pw.Password = "wrong";
+            Click(view, "Log in");
+            Check("login error shown", Find<TextBlock>(view).Any(t => t.IsVisible && t.Text.StartsWith("Wrong password.")));
+            pw.Password = "Test-pass1";
+            Click(view, "Log in");
+            Wait(500);
+            Check("login closes", !Find<PasswordBox>(view).Any());
+            Check("password not stored as text", !File.ReadAllText(Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") + "/settings.txt").Contains("Test-pass1"));
+
+            if (part != "clicks")
+            {
+                string theme = part;
+                foreach (string id in Get<Dictionary<string, RadioButton>>(shell, "nav").Keys)
+                {
+                    Call(shell, "GoTo", id);
+                    Wait(700);
+                    ScrollViewer s = Get<ScrollViewer>(shell, "scroller");
+                    Check(theme + " " + id + " loads", !Find<Button>(s).Any(b => b.Content as string == "Try again"));
+                    // Nothing may be cut off at the right edge
+                    Check(theme + " " + id + " fits", ((FrameworkElement)s.Content).DesiredSize.Width <= s.ViewportWidth + 1);
+                    Picture((FrameworkElement)s.Content, folder + "/" + theme + "-" + id + ".png", true);
+                    if (id == "home") Picture(view, folder + "/" + theme + "-window.png", false);
+                }
+            }
+
+            if (part != "clicks") { Call(shell, "Exit"); return; }
+
+            // Click through real controls and see what reaches the router
+            Call(shell, "GoTo", "power");
+            Wait(500);
+            Sends("BATTERY_PROTECTION_SETTING", delegate { Click(view, "Protect the battery"); Wait(300); }, "battery_protection", "0");
+            Call(shell, "GoTo", "network");
+            Wait(500);
+            Sends("SET_BEARER_PREFERENCE", delegate { Click(view, "4G only"); Wait(300); }, "BearerPreference", "Only_LTE");
+            Sends("SET_CONNECTION_MODE", delegate { Click(view, "Use data abroad (roaming)"); Wait(300); }, "ConnectionMode", "auto_dial", "dial_roam_setting_option", "on");
+            Sends("DISCONNECT_NETWORK", delegate { Click(view, "Mobile data"); Wait(500); });
+            Call(shell, "GoTo", "data");
+            Wait(500);
+            Sends("DATA_LIMIT_SETTING", delegate { Click(view, "Save"); Wait(300); }, "flux_data_volume_limit_size", "100_1024", "flux_data_volume_limit_switch", "1", "flux_clear_date", "1");
+            Call(shell, "GoTo", "router");
+            Wait(600);
+            Click(view, "Restart");
+            Picture(view, folder + "/confirm.png", false);
+            Log();
+            Click(view, "Cancel");
+            Check("cancel changes nothing", Log() == "[]");
+            Click(view, "Factory reset");
+            Click(view, "Reset");
+            Check("reset needs the word", Log() == "[]" && Find<TextBlock>(view).Any(t => t.IsVisible && t.Text == "Type RESET in capital letters."));
+            Click(view, "Cancel");
+            Call(shell, "GoTo", "messages");
+            Wait(500);
+            Check("opening the page does not mark messages read", Log() == "[]");
+            Find<ListBox>(view).First().SelectedIndex = 0;
+            Wait(500);
+            Check("opening a conversation marks it read", Log().Contains("SET_MSG_READ"));
+            Picture(view, folder + "/conversation.png", false);
+
+            // Following the hotspot: gone without the router, back with it
+            Call(shell, "GoTo", "home");
+            Tray tray = Get<Tray>(shell, "tray");
+            FieldInfo api = typeof(Shell).GetField("api", Any);
+            object real = api.GetValue(shell);
+            window.Hide();
+            settings.FollowHotspot = true;
+            Wait(400);
+            Check("icon shows at the router", tray.Visible);
+            api.SetValue(shell, new RouterApi("127.0.0.1:1"));
+            Call(shell, "Poll");
+            Wait(4500);
+            Check("icon hides away from the router", !tray.Visible);
+            settings.FollowHotspot = false;
+            Call(shell, "ShowIcon");
+            Check("icon stays without the setting", tray.Visible);
+            settings.FollowHotspot = true;
+            api.SetValue(shell, real);
+            Call(shell, "OnNetworkChanged", null, null);
+            Wait(1500);
+            Check("icon returns", tray.Visible);
+            settings.Save();
+            Check("setting is saved", AppSettings.Load().FollowHotspot);
+
+            // Tray icon at the sizes Windows uses
+            using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 200))
+            using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(sheet))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                for (int row = 0; row < 2; row++)
+                {
+                    g.FillRectangle(row == 0 ? System.Drawing.Brushes.Black : System.Drawing.Brushes.WhiteSmoke, 0, row * 100, 700, 100);
+                    string[] gen = { "5G", "4G", "4G+", "3G", "4G", "" };
+                    int[] size = { 16, 16, 20, 24, 32, 16 };
+                    for (int i = 0; i < 6; i++) using (System.Drawing.Bitmap b = Tray.Draw(size[i], gen[i], i == 5 ? 0 : 5 - i, i != 4 && i != 5, row == 1)) g.DrawImage(b, 10 + i * 115, row * 100 + 2, 96, 96);
+                }
+                sheet.Save(folder + "/tray.png");
+            }
+            Call(shell, "Exit");
+        }
+    }
+}

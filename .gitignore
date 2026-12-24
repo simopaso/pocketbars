@@ -1,0 +1,4 @@
+ZteRouter.exe
+*.pdb
+tests/out/
+__pycache__/
