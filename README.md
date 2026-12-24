@@ -43,3 +43,7 @@ Runs the client and the real window against a pretend router (`tests/mock_router
 | `src/Tray.cs` | Notification-area icon |
 
 The code is C# 5, because that is what the compiler included in Windows understands.
+
+## License
+
+[MIT](LICENSE)
