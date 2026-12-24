@@ -224,7 +224,7 @@ namespace Pocketbars
             {
                 level.Text = Or(V(s, "battery_vol_percent"), "\u2014") + "%";
                 bar.Value = Format.Number(V(s, "battery_vol_percent")) / 100;
-                state.Text = V(s, "battery_charging") == "1" ? "Charging" : "On battery";
+                state.Text = BatteryState(s);
             });
             return Ui.Stack(0, Ui.Card(Heading("Battery"), level, bar, state),
                 Section(delegate { return Read("battery_protection", "power_supply_mode", "router_bw_switch", "indicator_light_switch"); }, (d, reload) => Ui.Card(Heading("Battery care"),

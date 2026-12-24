@@ -259,6 +259,8 @@ namespace Pocketbars
             Check("version lookup", Updates.Newer() == "9.8.7");
 
             List<Spot> spots = new List<Spot> { new Spot { Name = "Window", Network = "4G", Dbm = -84 }, new Spot { Name = "Shelf", Network = "4G", Dbm = -95 } };
+            Func<string, string, string, string> battery = (level, charger, care) => Shell.BatteryState(new Dictionary<string, string> { { "battery_vol_percent", level }, { "battery_charging", charger }, { "battery_protection", care } });
+            Check("battery text", battery("85", "1", "1") == "Plugged in, protected" && battery("80", "1", "1") == "Plugged in, protected" && battery("79", "1", "1") == "Charging" && battery("85", "1", "0") == "Charging" && battery("85", "0", "1") == "On battery" && battery("85", "1", "") == "Charging");
             Check("spots", Spot.Compare(spots, "4G", -80) == "4 dB better than the best so far (Window)." && Spot.Compare(spots, "4G", -95).StartsWith("11 dB weaker") && Spot.Compare(spots, "4G", -83).StartsWith("About the same") && Spot.Compare(spots, "5G", -70).StartsWith("First reading on 5G") && Spot.Compare(new List<Spot>(), "4G", -90).StartsWith("Save this spot"));
         }
 

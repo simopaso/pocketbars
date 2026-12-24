@@ -21,7 +21,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pocketbars")]
 [assembly: AssemblyProduct("Pocketbars")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace Pocketbars
@@ -186,7 +186,7 @@ namespace Pocketbars
         readonly List<Action<Dictionary<string, string>>> onStatus = new List<Action<Dictionary<string, string>>>();
 
         static readonly string[] StatusFields = { "network_provider_fullname", "network_provider", "network_type", "signalbar", "network_lte_rsrp", "Z5g_rsrp", "ppp_status",
-            "battery_vol_percent", "battery_charging", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo", "flux_monthly_rx_bytes", "flux_monthly_tx_bytes",
+            "battery_vol_percent", "battery_charging", "battery_protection", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo", "flux_monthly_rx_bytes", "flux_monthly_tx_bytes",
             "flux_data_volume_limit_switch", "flux_data_volume_limit_unit", "flux_data_volume_limit_size", "flux_clear_date" };
 
         public Shell()

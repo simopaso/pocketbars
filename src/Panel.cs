@@ -110,7 +110,7 @@ namespace Pocketbars
                 strength.Text = Dbm(s) == "" ? "" : Dbm(s) + " dBm";
                 down.Text = Format.Size(Format.Number(V(s, "flux_realtime_rx_thrpt"))) + "/s";
                 up.Text = Format.Size(Format.Number(V(s, "flux_realtime_tx_thrpt"))) + "/s";
-                battery.Text = Or(V(s, "battery_vol_percent"), "\u2014") + "%" + (V(s, "battery_charging") == "1" ? ", charging" : "");
+                battery.Text = Or(V(s, "battery_vol_percent"), "\u2014") + "%" + (V(s, "battery_charging") == "1" ? BatteryState(s) == "Charging" ? ", charging" : ", protected" : "");
                 double limit = LimitBytes(s), used = MonthBytes(s);
                 dataName.Text = limit > 0 ? "Data left" : "Used this month";
                 data.Text = Format.Size(limit > 0 ? Math.Max(0, limit - used) : used);

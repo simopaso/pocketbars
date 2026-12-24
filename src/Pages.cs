@@ -95,6 +95,13 @@ namespace Pocketbars
             return Toggle(title, hint, V(d, key) == "1", on => api.Set(goformId, key, on ? "1" : "0"));
         }
 
+        /// <summary>The router says "charging" whenever the charger is connected, even while battery protection holds the charge back at about 80%.</summary>
+        public static string BatteryState(Dictionary<string, string> s)
+        {
+            if (V(s, "battery_charging") != "1") return "On battery";
+            return V(s, "battery_protection") == "1" && Format.Number(V(s, "battery_vol_percent")) >= 80 ? "Plugged in, protected" : "Charging";
+        }
+
         static string Or(string value, string fallback) { return value == "" ? fallback : value; }
 
         static Grid Fact(string name, string value)
@@ -168,7 +175,7 @@ namespace Pocketbars
                 down.Text = Format.Size(Format.Number(V(s, "flux_realtime_rx_thrpt"))) + "/s";
                 up.Text = Format.Size(Format.Number(V(s, "flux_realtime_tx_thrpt"))) + "/s";
                 battery.Text = Or(V(s, "battery_vol_percent"), "\u2014") + "%";
-                charging.Text = V(s, "battery_charging") == "1" ? "Charging" : "On battery";
+                charging.Text = BatteryState(s);
                 devices.Text = Or(V(s, "wifi_access_sta_num"), "0");
                 messages.Text = Or(V(s, "sms_unread_num"), "0");
                 double bytes = Format.Number(V(s, "flux_monthly_rx_bytes")) + Format.Number(V(s, "flux_monthly_tx_bytes")), limit = LimitBytes(s);

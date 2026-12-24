@@ -12,7 +12,7 @@ KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
 PUBLIC = dict(network_provider_fullname="Example Mobile", network_type="LTE", signalbar="4", network_lte_rsrp="-91", Z5g_rsrp="", ppp_status="ppp_connected",
-    battery_vol_percent="76", battery_charging="1", wifi_access_sta_num="3", sms_unread_num="1", model_name="MU5358", wa_inner_version="TEST_B10", cr_version="CR_TEST",
+    battery_vol_percent="85", battery_charging="1", wifi_access_sta_num="3", sms_unread_num="1", model_name="MU5358", wa_inner_version="TEST_B10", cr_version="CR_TEST",
     flux_realtime_rx_thrpt="2411724", flux_realtime_tx_thrpt="310000", flux_monthly_rx_bytes="38654705664", flux_monthly_tx_bytes="4294967296", flux_monthly_time="432000", new_version_state="0",
     simcard_roam="Home", Language="en", psw_fail_num_str="5", login_lock_time="0")
 PRIVATE = dict(flux_data_volume_limit_switch="1", flux_data_volume_limit_unit="data", flux_data_volume_limit_size="100_1024", flux_data_volume_alert_percent="80", flux_auto_clear_flow_data_switch="on",
