@@ -15,7 +15,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace ZteClient
+namespace Pocketbars
 {
     partial class Shell
     {

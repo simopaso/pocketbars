@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 Push-Location (Split-Path $PSScriptRoot)
 $procs = @()
 try {
-    & "$fw\csc.exe" /nologo /target:exe /optimize+ /warn:4 /codepage:65001 /main:ZteClient.Tests "/out:$out\ZteRouter.exe" "/lib:$fw,$fw\WPF" `
+    & "$fw\csc.exe" /nologo /target:exe /optimize+ /warn:4 /codepage:65001 /main:Pocketbars.Tests "/out:$out\Pocketbars.exe" "/lib:$fw,$fw\WPF" `
         /win32icon:assets\app.ico /resource:src\Theme.xaml,Theme.xaml `
         /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:UIAutomationTypes.dll `
         /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll src\*.cs tests\Tests.cs
@@ -20,9 +20,9 @@ try {
         foreach ($try in 1..80) { try { (New-Object Net.Sockets.TcpClient '127.0.0.1', $port).Close(); break } catch { Start-Sleep -Milliseconds 100 } }
     }
     $runs = foreach ($i in 0..3) {
-        $env:ZTE_ROUTER_DATA = "$out\data-$($parts[$i])"
-        Remove-Item "$env:ZTE_ROUTER_DATA\settings.txt", "$env:ZTE_ROUTER_DATA\history.txt" -ErrorAction SilentlyContinue
-        $p = Start-Process "$out\ZteRouter.exe" "$($parts[$i]) $($ports[$i]) `"$out`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($parts[$i]).txt"
+        $env:POCKETBARS_DATA = "$out\data-$($parts[$i])"
+        Remove-Item "$env:POCKETBARS_DATA\settings.txt", "$env:POCKETBARS_DATA\history.txt" -ErrorAction SilentlyContinue
+        $p = Start-Process "$out\Pocketbars.exe" "$($parts[$i]) $($ports[$i]) `"$out`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($parts[$i]).txt"
         $null = $p.Handle # keeps ExitCode readable
         $p
     }

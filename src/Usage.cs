@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace ZteClient
+namespace Pocketbars
 {
     /// <summary>A pair of numbers for each minute (or hour) of the recent past. The router keeps no history, so this fills up while the app runs.</summary>
     class History

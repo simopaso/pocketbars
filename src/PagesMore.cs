@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace ZteClient
+namespace Pocketbars
 {
     partial class Shell
     {
@@ -578,7 +578,7 @@ namespace ZteClient
             showPreview();
             onStatus.Add(s => showPreview());
             System.Windows.Automation.AutomationProperties.SetName(preview, "Preview of the icon");
-            Segments style = new Segments("Icon style", new Choice("Letters", "letters"), new Choice("Pill", "pill"), new Choice("Pixel", "pixel")) { Value = settings.IconStyle };
+            Segments style = new Segments("Icon style", new Choice("Letters", "letters"), new Choice("Pill", "pill"), new Choice("Bars", "bars")) { Value = settings.IconStyle };
             style.Picked = v => { settings.IconStyle = v; tray.Style = v; showPreview(); Snack(settings.Save()); };
             CheckBox start = Ui.Switch(AppSettings.StartsWithWindows);
             start.Click += delegate { AppSettings.StartsWithWindows = start.IsChecked == true; };
@@ -602,7 +602,7 @@ namespace ZteClient
                 ShowIcon();
             };
             return Ui.Stack(0, Ui.Card(Heading("Colours"), theme),
-                Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("All show the network and change colour with the signal: green is good, amber weak and red poor. Pixel has large bars like a Pixel phone.", "Hint")),
+                Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("All show the network and change colour with the signal: green is good, amber weak and red poor. Bars has large bars like on a phone.", "Hint")),
                 Ui.Card(Heading("Notification area"), Ui.Item("Start and stop with the hotspot", "The icon appears when this PC connects to the router and disappears when it leaves.", follow),
                     Ui.Item("Start with Windows", "Only the signal icon shows until you click it.", start),
                     Ui.Text("Click the icon for a small panel, or double-click it for this window. Closing the window keeps the icon running. To quit, right-click the icon and choose Exit.", "Hint")),

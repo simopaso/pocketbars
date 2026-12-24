@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace ZteClient
+namespace Pocketbars
 {
     class Tray : IDisposable
     {
@@ -16,7 +16,7 @@ namespace ZteClient
         string drawn;
         Action redraw;
         string style = "letters";
-        /// <summary>"letters", "pill" or "pixel".</summary>
+        /// <summary>"letters", "pill" or "bars".</summary>
         public string Style { set { style = value; if (redraw != null) redraw(); } }
 
         public Tray(Action open, Action panel, Action toggleData, Action exit)
@@ -30,7 +30,7 @@ namespace ZteClient
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) panel(); };
             icon.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) open(); };
             icon.BalloonTipClicked += delegate { open(); };
-            Update("", 0, false, "ZTE Router - connecting", false);
+            Update("", 0, false, "Pocketbars - connecting", false);
         }
 
         public void Update(string generation, int level, bool connected, string tip, bool canToggle)
@@ -92,9 +92,9 @@ namespace ZteClient
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 // Everything sits on whole pixels to stay crisp in an icon of only 16 to 32 pixels.
                 int gap = Math.Max(1, size / 16);
-                if (style == "pixel")
+                if (style == "bars")
                 {
-                    // Four rising bars like on a Pixel phone. The text fills the corner above the short bars, so little is hidden.
+                    // Four rising bars like on a phone. The text fills the corner above the short bars, so little is hidden.
                     Bars(g, size, 4, (int)Math.Ceiling(level * 0.8), connected, tone, faint, 0.28, size);
                     if (generation != "") Corner(g, generation, lightTaskbar ? Color.FromArgb(24, 24, 24) : Color.White, size);
                     return b;

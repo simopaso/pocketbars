@@ -5,7 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-namespace ZteClient
+namespace Pocketbars
 {
     /// <summary>The four periods a graph can show, each cut into equal parts.</summary>
     static class Period

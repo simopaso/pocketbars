@@ -13,7 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
-namespace ZteClient
+namespace Pocketbars
 {
     static class Palette
     {

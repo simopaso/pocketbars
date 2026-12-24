@@ -19,12 +19,12 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("ZTE Router")]
-[assembly: AssemblyProduct("ZTE Router")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyTitle("Pocketbars")]
+[assembly: AssemblyProduct("Pocketbars")]
+[assembly: AssemblyVersion("1.2.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
-namespace ZteClient
+namespace Pocketbars
 {
     static class Program
     {
@@ -32,16 +32,17 @@ namespace ZteClient
         static void Main(string[] args)
         {
             bool isFirst;
-            using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, "ZteRouterClient.Show", out isFirst))
+            using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, "Pocketbars.Show", out isFirst))
             {
                 if (!isFirst) { show.Set(); return; } // already running: bring that window up instead
 
+                AppSettings.MoveFromOldName();
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(Ui.LoadTheme());
                 app.DispatcherUnhandledException += (s, e) =>
                 {
                     e.Handled = true;
-                    MessageBox.Show("Something went wrong in the app:\n\n" + e.Exception.Message, "ZTE Router", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show("Something went wrong in the app:\n\n" + e.Exception.Message, "Pocketbars", MessageBoxButton.OK, MessageBoxImage.Error);
                 };
                 Shell shell = new Shell();
                 ThreadPool.RegisterWaitForSingleObject(show, delegate { app.Dispatcher.BeginInvoke(new Action(shell.Open)); }, null, -1, false);
@@ -63,7 +64,7 @@ namespace ZteClient
         /// <summary>Warnings that are turned off: battery, drop, device, data.</summary>
         public HashSet<string> Quiet = new HashSet<string>();
 
-        public static readonly string Folder = Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZteRouterClient");
+        public static readonly string Folder = Environment.GetEnvironmentVariable("POCKETBARS_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pocketbars");
         static readonly string FilePath = Path.Combine(Folder, "settings.txt");
 
         public static AppSettings Load()
@@ -80,7 +81,7 @@ namespace ZteClient
                     {
                         case "address": s.Address = value; break;
                         case "theme": s.Theme = value; break;
-                        case "icon": s.IconStyle = value; break;
+                        case "icon": s.IconStyle = value == "pixel" ? "bars" : value; break; // its name until 1.1.0
                         case "updates": s.Updates = value != "0"; break;
                         case "quiet": s.Quiet = new HashSet<string>(value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)); break;
                         case "follow": s.FollowHotspot = value == "1"; break;
@@ -93,6 +94,28 @@ namespace ZteClient
             catch (FormatException) { }
             catch (CryptographicException) { }
             return s;
+        }
+
+        /// <summary>Until version 1.1.0 this app was called ZTE Router. Takes over its settings, history and start with Windows.</summary>
+        public static void MoveFromOldName()
+        {
+            const string old = "ZteRouterClient";
+            MoveFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), old), Folder);
+            if (Registry.GetValue(RunKey, old, null) == null) return;
+            StartsWithWindows = true;
+            RemoveFromStart(old);
+        }
+
+        public static void MoveFolder(string from, string to)
+        {
+            try { if (Directory.Exists(from) && !Directory.Exists(to)) Directory.Move(from, to); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        static void RemoveFromStart(string name)
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey.Substring(RunKey.IndexOf('\\') + 1), true)) if (k != null) k.DeleteValue(name, false);
         }
 
         /// <summary>Returns an error message, or null when saved.</summary>
@@ -114,11 +137,11 @@ namespace ZteClient
         const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
         public static bool StartsWithWindows
         {
-            get { return (Registry.GetValue(RunKey, "ZteRouterClient", null) as string) == RunCommand; }
+            get { return (Registry.GetValue(RunKey, "Pocketbars", null) as string) == RunCommand; }
             set
             {
-                if (value) Registry.SetValue(RunKey, "ZteRouterClient", RunCommand);
-                else using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey.Substring(RunKey.IndexOf('\\') + 1), true)) if (k != null) k.DeleteValue("ZteRouterClient", false);
+                if (value) Registry.SetValue(RunKey, "Pocketbars", RunCommand);
+                else RemoveFromStart("Pocketbars");
             }
         }
         static string RunCommand { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\" --tray"; } }
@@ -167,7 +190,7 @@ namespace ZteClient
         public Shell()
         {
             Palette.Apply(Application.Current.Resources, settings.Theme);
-            window = new Window { Title = "ZTE Router", Width = 1060, Height = 760, MinWidth = 820, MinHeight = 520, WindowStartupLocation = WindowStartupLocation.CenterScreen, Content = root, FontSize = 14, UseLayoutRounding = true };
+            window = new Window { Title = "Pocketbars", Width = 1060, Height = 760, MinWidth = 820, MinHeight = 520, WindowStartupLocation = WindowStartupLocation.CenterScreen, Content = root, FontSize = 14, UseLayoutRounding = true };
             window.SetResourceReference(Control.FontFamilyProperty, "TextFont");
             window.SetResourceReference(Control.BackgroundProperty, "Surface");
             window.SetResourceReference(Control.ForegroundProperty, "OnSurface");
@@ -342,7 +365,7 @@ namespace ZteClient
                 footer.Text = error;
                 watch.Lost();
                 if (PanelOpen) panelShow(null);
-                tray.Update("", 0, false, "ZTE Router - not reachable", false);
+                tray.Update("", 0, false, "Pocketbars - not reachable", false);
                 ShowIcon();
                 // Look less often while away; joining a network triggers a check at once.
                 timer.Interval = TimeSpan.FromSeconds(follow && !window.IsVisible ? 15 : 3);

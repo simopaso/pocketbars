@@ -7,6 +7,6 @@ try {
     if ((git status --porcelain) -or (git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw 'Commit and push to main first.' }
     $version = [regex]::Match((Get-Content src\App.cs -Raw), 'AssemblyVersion\("(\d+\.\d+\.\d+)').Groups[1].Value
     .\build.ps1 | Out-Null
-    $hash = (Get-FileHash ZteRouter.exe -Algorithm SHA256).Hash
-    gh release create "v$version" ZteRouter.exe --target (git rev-parse HEAD) --title "Version $version" --generate-notes --notes "SHA-256 of ZteRouter.exe: ``$hash``"
+    $hash = (Get-FileHash Pocketbars.exe -Algorithm SHA256).Hash
+    gh release create "v$version" Pocketbars.exe --target (git rev-parse HEAD) --title "Version $version" --generate-notes --notes "SHA-256 of Pocketbars.exe: ``$hash``"
 } finally { Pop-Location }

@@ -1,6 +1,6 @@
-# ZTE U30 Pro for Windows
+# Pocketbars
 
-A small Windows app for the ZTE U30 Pro mobile router (MU5358). It shows signal and network in the notification area and changes the router's settings without opening its web page.
+An unofficial Windows app for the ZTE U30 Pro mobile router (MU5358). It shows signal and network in the notification area and changes the router's settings without opening its web page.
 
 ![Home page](assets/screenshot.png)
 
@@ -13,34 +13,34 @@ A small Windows app for the ZTE U30 Pro mobile router (MU5358). It shows signal 
 - Helps find the best spot for the router with a live signal reading.
 - Can appear when the PC joins the router's hotspot and disappear when it leaves (App settings).
 
-Not made or endorsed by ZTE. Written for firmware `U30Pro_GEN_EEAV1.0.0B10`; other versions may differ. Changes to settings have so far been tested against a simulated router only.
+Not made, endorsed or supported by ZTE. ZTE is a trademark of its owner, named here only to say which router the app works with. Written for firmware `U30Pro_GEN_EEAV1.0.0B10`; other versions may differ. Changes to settings have so far been tested against a simulated router only.
 
 ## Download
 
-Get `ZteRouter.exe` from [Releases](https://github.com/simopaso/zte-u30-pro/releases/latest), put it in a folder of your choice and start it. The file is not signed, so Windows may warn about an unknown publisher the first time: choose More info, then Run anyway. To check the file, compare its SHA-256 with the one on the release page:
+Get `Pocketbars.exe` from [Releases](https://github.com/simopaso/pocketbars/releases/latest), put it in a folder of your choice and start it. The file is not signed, so Windows may warn about an unknown publisher the first time: choose More info, then Run anyway. To check the file, compare its SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\ZteRouter.exe
+Get-FileHash .\Pocketbars.exe
 ```
 
-To update, choose Exit from the icon and replace the file.
+To update, choose Exit from the icon and replace the file. Up to version 1.1.0 the app was called ZTE Router; Pocketbars takes over its settings and history the first time it starts, and `ZteRouter.exe` can then be deleted.
 
 ## Build and run
 
 ```powershell
 .\build.ps1
-.\ZteRouter.exe
+.\Pocketbars.exe
 ```
 
 Nothing has to be installed. The app asks for the router's admin password once.
 
 ## Your password
 
-The password is saved only if you allow it, in `%APPDATA%\ZteRouterClient`, encrypted for your Windows account. The app talks to the router, and once a day asks GitHub whether there is a newer version. That can be turned off in App settings. The router itself uses plain HTTP, so other parts of the traffic are not encrypted; the app encrypts passwords, PINs and messages the same way the router's own page does.
+The password is saved only if you allow it, in `%APPDATA%\Pocketbars`, encrypted for your Windows account. The app talks to the router, and once a day asks GitHub whether there is a newer version. That can be turned off in App settings. The router itself uses plain HTTP, so other parts of the traffic are not encrypted; the app encrypts passwords, PINs and messages the same way the router's own page does.
 
 ## What is stored
 
-`%APPDATA%\ZteRouterClient` holds two small text files: your settings, and the history behind the graphs. The history covers two months and stays below 1 MB, with a hard limit of 25 MB. It is kept in memory and written about twice an hour, when a new device joins, and on exit, so it causes next to no wear on an SSD. It includes the MAC addresses of devices that have joined the router, and never leaves your PC. There are no log files.
+`%APPDATA%\Pocketbars` holds two small text files: your settings, and the history behind the graphs. The history covers two months and stays below 1 MB, with a hard limit of 25 MB. It is kept in memory and written about twice an hour, when a new device joins, and on exit, so it causes next to no wear on an SSD. It includes the MAC addresses of devices that have joined the router, and never leaves your PC. There are no log files.
 
 ## Tests
 

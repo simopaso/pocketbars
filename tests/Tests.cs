@@ -1,4 +1,4 @@
-// Runs the client and the real window against tests/mock_router.py. Usage: ZteRouter.exe api|light|dark|clicks <port> [picture folder]
+// Runs the client and the real window against tests/mock_router.py. Usage: Pocketbars.exe api|light|dark|clicks <port> [picture folder]
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-namespace ZteClient
+namespace Pocketbars
 {
     static class Tests
     {
@@ -241,6 +241,16 @@ namespace ZteClient
             for (int i = 0; i < 24 * 200; i++) u.Hours.Record(noon.AddHours(i), 1, 1);
             Check("old hours are dropped", u.Hours.All().Count() == 24 * 62);
 
+            string box = Environment.GetEnvironmentVariable("POCKETBARS_DATA") + "/move";
+            if (Directory.Exists(box)) Directory.Delete(box, true);
+            Directory.CreateDirectory(box + "/old");
+            File.WriteAllText(box + "/old/settings.txt", "kept");
+            AppSettings.MoveFolder(box + "/old", box + "/new");
+            Check("old settings move", File.ReadAllText(box + "/new/settings.txt") == "kept" && !Directory.Exists(box + "/old"));
+            Directory.CreateDirectory(box + "/old");
+            AppSettings.MoveFolder(box + "/old", box + "/new");
+            Check("newer settings are never replaced", File.ReadAllText(box + "/new/settings.txt") == "kept" && Directory.Exists(box + "/old"));
+
             Check("history size limit", Shell.Limit(Enumerable.Repeat("12345678", 100).ToList(), 95).Count == 9 && Shell.Limit(Enumerable.Repeat(new string('x', 1022), 60000).ToList(), 25 * 1024 * 1024).Sum(l => l.Length + 2) == 25 * 1024 * 1024);
 
             Func<string, string> pick = tag => Updates.Pick("{\"tag_name\":\"" + tag + "\"}", new Version(1, 1, 0, 0));
@@ -294,6 +304,7 @@ namespace ZteClient
             AppSettings settings = Get<AppSettings>(shell, "settings");
             Grid view = Get<Grid>(shell, "root");
 
+            settings.Updates = part == "clicks";
             shell.Start(false); // no saved password, so this asks for one
             Wait(700);
             if (part == "light") Picture(view, folder + "/login.png", false);
@@ -305,7 +316,7 @@ namespace ZteClient
             Click(view, "Log in");
             Wait(500);
             Check("login closes", !Find<PasswordBox>(view).Any());
-            Check("password not stored as text", !File.ReadAllText(Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") + "/settings.txt").Contains("Test-pass1"));
+            Check("password not stored as text", !File.ReadAllText(Environment.GetEnvironmentVariable("POCKETBARS_DATA") + "/settings.txt").Contains("Test-pass1"));
 
             if (part != "clicks")
             {
@@ -419,7 +430,11 @@ namespace ZteClient
             Tray tray = Get<Tray>(shell, "tray");
             Call(shell, "GoTo", "app");
             Wait(300);
-            foreach (string name in new[] { "Pill", "Pixel" })
+            Directory.CreateDirectory(AppSettings.Folder);
+            string saved = File.ReadAllText(AppSettings.Folder + "/settings.txt");
+            File.WriteAllText(AppSettings.Folder + "/settings.txt", saved.Replace("icon=letters", "icon=pixel"));
+            Check("old icon name still works", AppSettings.Load().IconStyle == "bars");
+            foreach (string name in new[] { "Pill", "Bars" })
             {
                 Click(view, name);
                 Check("icon style " + name, AppSettings.Load().IconStyle == name.ToLowerInvariant() && Get<string>(tray, "style") == name.ToLowerInvariant());
@@ -499,7 +514,7 @@ namespace ZteClient
             Check("setting is saved", AppSettings.Load().FollowHotspot);
 
             // The history survives a restart, and its file stays small even when full
-            string file = Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") + "/history.txt";
+            string file = Environment.GetEnvironmentVariable("POCKETBARS_DATA") + "/history.txt";
             Get<UsageHistory>(shell, "usage").Hours.Load(DateTime.UtcNow.AddDays(-3), new[] { 123456789.5, 42 });
             Call(shell, "SaveHistory");
             DateTime written = File.GetLastWriteTimeUtc(file);
@@ -521,15 +536,15 @@ namespace ZteClient
 
             // The colour follows the signal, and each level lights one more bar
             Func<int, bool, System.Drawing.Color> tone = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(1, 18); };
-            Func<int, int, int, System.Drawing.Color> pixel = (l, x, y) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false, "pixel")) return b.GetPixel(x, y); };
-            Check("Pixel icon colours", new[] { pixel(5, 2, 17), pixel(2, 2, 17), pixel(1, 2, 17) }.Distinct().Count() == 3 && pixel(5, 17, 17) == pixel(5, 2, 17) && pixel(3, 17, 17) != pixel(3, 2, 17));
-            using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", 5, true, false, "pixel"))
-                Check("Pixel icon text", Enumerable.Range(0, 200).Count(i => b.GetPixel(i % 20, i / 20).ToArgb() == -1) > 15);
+            Func<int, int, int, System.Drawing.Color> pixel = (l, x, y) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false, "bars")) return b.GetPixel(x, y); };
+            Check("Bars icon colours", new[] { pixel(5, 2, 17), pixel(2, 2, 17), pixel(1, 2, 17) }.Distinct().Count() == 3 && pixel(5, 17, 17) == pixel(5, 2, 17) && pixel(3, 17, 17) != pixel(3, 2, 17));
+            using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", 5, true, false, "bars"))
+                Check("Bars icon text", Enumerable.Range(0, 200).Count(i => b.GetPixel(i % 20, i / 20).ToArgb() == -1) > 15);
             Check("tray colours", new[] { tone(5, true), tone(2, true), tone(1, true), tone(5, false) }.Distinct().Count() == 4 && tone(3, true) == tone(5, true));
             Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 18).A == 255); };
             Check("tray bars", Enumerable.Range(0, 6).All(l => lit(l) == l));
             // Tray icon at the sizes Windows uses
-            string[] styles = { "letters", "pill", "pixel" };
+            string[] styles = { "letters", "pill", "bars" };
             using (System.Drawing.Bitmap sheet = new System.Drawing.Bitmap(700, 600))
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(sheet))
             {

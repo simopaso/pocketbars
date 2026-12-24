@@ -7,7 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace ZteClient
+namespace Pocketbars
 {
     partial class Shell
     {
@@ -119,7 +119,7 @@ namespace ZteClient
                 type.Value = oldType = V(s, "network_net_select");
             };
 
-            panel = new Window { Title = "ZTE Router panel", Width = 380, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize,
+            panel = new Window { Title = "Pocketbars panel", Width = 380, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize,
                 ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Content = box, FontSize = 14, UseLayoutRounding = true };
             panel.SetResourceReference(Control.FontFamilyProperty, "TextFont");
             panel.SetResourceReference(Control.ForegroundProperty, "OnSurface");

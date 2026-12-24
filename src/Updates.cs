@@ -10,12 +10,12 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace ZteClient
+namespace Pocketbars
 {
     static class Updates
     {
-        public static string Address = "https://api.github.com/repos/simopaso/zte-u30-pro/releases/latest";
-        public const string Page = "https://github.com/simopaso/zte-u30-pro/releases/latest";
+        public static string Address = "https://api.github.com/repos/simopaso/pocketbars/releases/latest";
+        public const string Page = "https://github.com/simopaso/pocketbars/releases/latest";
         public static Version Current { get { return Assembly.GetExecutingAssembly().GetName().Version; } }
 
         /// <summary>The newest version if it is newer than this one, otherwise null. Throws WebException without a connection.</summary>
@@ -23,7 +23,7 @@ namespace ZteClient
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             HttpWebRequest r = (HttpWebRequest)WebRequest.Create(Address);
-            r.UserAgent = "ZteRouter";
+            r.UserAgent = "Pocketbars";
             r.Timeout = r.ReadWriteTimeout = 10000;
             string json;
             try { using (WebResponse a = r.GetResponse()) using (StreamReader s = new StreamReader(a.GetResponseStream())) json = s.ReadToEnd(); }
