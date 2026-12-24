@@ -21,7 +21,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ZTE Router")]
 [assembly: AssemblyProduct("ZTE Router")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace ZteClient
@@ -58,7 +58,13 @@ namespace ZteClient
         /// <summary>Show the icon only while this PC is connected to the router.</summary>
         public bool FollowHotspot;
 
-        static readonly string FilePath = Path.Combine(Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZteRouterClient"), "settings.txt");
+        /// <summary>Ask GitHub once a day for a newer version of this app.</summary>
+        public bool Updates = true;
+        /// <summary>Warnings that are turned off: battery, drop, device, data.</summary>
+        public HashSet<string> Quiet = new HashSet<string>();
+
+        public static readonly string Folder = Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZteRouterClient");
+        static readonly string FilePath = Path.Combine(Folder, "settings.txt");
 
         public static AppSettings Load()
         {
@@ -75,6 +81,8 @@ namespace ZteClient
                         case "address": s.Address = value; break;
                         case "theme": s.Theme = value; break;
                         case "icon": s.IconStyle = value; break;
+                        case "updates": s.Updates = value != "0"; break;
+                        case "quiet": s.Quiet = new HashSet<string>(value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)); break;
                         case "follow": s.FollowHotspot = value == "1"; break;
                         case "password": s.Password = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value), null, DataProtectionScope.CurrentUser)); break;
                     }
@@ -92,7 +100,7 @@ namespace ZteClient
         {
             try
             {
-                List<string> lines = new List<string> { "address=" + Address, "theme=" + Theme, "icon=" + IconStyle, "follow=" + (FollowHotspot ? "1" : "0") };
+                List<string> lines = new List<string> { "address=" + Address, "theme=" + Theme, "icon=" + IconStyle, "updates=" + (Updates ? "1" : "0"), "quiet=" + string.Join(",", Quiet), "follow=" + (FollowHotspot ? "1" : "0") };
                 if (Password != null) lines.Add("password=" + Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(Password), null, DataProtectionScope.CurrentUser)));
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 File.WriteAllLines(FilePath, lines);
@@ -153,7 +161,8 @@ namespace ZteClient
         readonly List<Action<Dictionary<string, string>>> onStatus = new List<Action<Dictionary<string, string>>>();
 
         static readonly string[] StatusFields = { "network_provider_fullname", "network_provider", "network_type", "signalbar", "network_lte_rsrp", "Z5g_rsrp", "ppp_status",
-            "battery_vol_percent", "battery_charging", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo", "flux_monthly_rx_bytes", "flux_monthly_tx_bytes" };
+            "battery_vol_percent", "battery_charging", "wifi_access_sta_num", "sms_unread_num", "model_name", "wa_inner_version", "loginfo", "flux_monthly_rx_bytes", "flux_monthly_tx_bytes",
+            "flux_data_volume_limit_switch", "flux_data_volume_limit_unit", "flux_data_volume_limit_size", "flux_clear_date" };
 
         public Shell()
         {
@@ -200,12 +209,14 @@ namespace ZteClient
             SystemEvents.UserPreferenceChanged += OnWindowsThemeChanged;
             NetworkChange.NetworkAddressChanged += OnNetworkChanged;
             timer.Tick += delegate { Poll(); };
+            Application.Current.SessionEnding += delegate { SaveHistory(); };
         }
 
         public void Start(bool hidden)
         {
             api = new RouterApi(settings.Address) { Password = settings.Password };
-            tray = new Tray(Open, ToggleData, Exit) { Style = settings.IconStyle };
+            LoadHistory();
+            tray = new Tray(Open, TogglePanel, ToggleData, Exit) { Style = settings.IconStyle };
             ShowIcon();
             GoTo("home");
             timer.Start();
@@ -228,6 +239,8 @@ namespace ZteClient
         {
             exiting = true;
             timer.Stop();
+            SaveHistory();
+            if (panel != null) panel.Close();
             SystemEvents.UserPreferenceChanged -= OnWindowsThemeChanged;
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
             tray.Dispose();
@@ -270,6 +283,7 @@ namespace ZteClient
             visits++;
             nav[id].IsChecked = true;
             onStatus.Clear();
+            spotting = false;
             fields = new string[0];
             FrameworkElement body = Build(id);
             string title = PageList.First(p => p[0] == id)[1];
@@ -301,9 +315,9 @@ namespace ZteClient
             string error = null;
             bool follow = settings.FollowHotspot;
             string address = settings.Address;
-            string[] names = StatusFields.Concat(fields).Distinct().ToArray();
-            bool readDevices = (DateTime.UtcNow - devicesRead).TotalSeconds > 5;
-            HashSet<string> present = null;
+            string[] names = StatusFields.Concat(fields).Concat(PanelOpen ? PanelFields : new string[0]).Distinct().ToArray();
+            bool withPanel = PanelOpen, readDevices = (DateTime.UtcNow - devicesRead).TotalSeconds > 5;
+            Dictionary<string, string> present = null;
             string adapters = "";
             double[] own = null;
             try
@@ -326,6 +340,8 @@ namespace ZteClient
             {
                 connected = reachable = false;
                 footer.Text = error;
+                watch.Lost();
+                if (PanelOpen) panelShow(null);
                 tray.Update("", 0, false, "ZTE Router - not reachable", false);
                 ShowIcon();
                 // Look less often while away; joining a network triggers a check at once.
@@ -336,7 +352,7 @@ namespace ZteClient
             reachable = true;
             if (busy || V(s, "flux_monthly_rx_bytes") == "") usage.Break(); // the counters may be changing by hand
             else usage.AddTotals(DateTime.UtcNow, Format.Number(V(s, "flux_monthly_rx_bytes")), Format.Number(V(s, "flux_monthly_tx_bytes")));
-            timer.Interval = TimeSpan.FromSeconds(3);
+            timer.Interval = TimeSpan.FromSeconds(spotting ? 1 : 3);
             signal.Add(DateTime.UtcNow, Format.Number(Dbm(s)));
             if (adapters != ownAdapters) { ownAdapters = adapters; ownUsage.Break(); } // another adapter counts from another start
             if (adapters != "") ownUsage.AddTotals(DateTime.UtcNow, own[0], own[1]);
@@ -344,15 +360,20 @@ namespace ZteClient
             {
                 devicesRead = DateTime.UtcNow;
                 watched.Add(devicesRead, true);
-                foreach (string mac in present) if (!devices.ContainsKey(mac)) devices[mac] = new PresenceHistory();
+                foreach (string mac in present.Keys) if (!devices.ContainsKey(mac)) devices[mac] = new PresenceHistory();
                 foreach (string mac in devices.Keys.ToList())
                 {
-                    devices[mac].Add(devicesRead, present.Contains(mac));
+                    devices[mac].Add(devicesRead, present.ContainsKey(mac));
                     if (devices[mac].LastHour(devicesRead).All(m => m == null || m[0] == 0)) devices.Remove(mac);
                 }
             }
             ShowStatus(s);
             ShowIcon();
+            CheckWarnings(s);
+            if (present != null) CheckDevices(present);
+            if ((DateTime.UtcNow - historySaved).TotalMinutes >= SaveEveryMinutes) SaveHistory();
+            LookForUpdate();
+            if (PanelOpen) { if (withPanel) panelShow(s); else { Poll(); return; } } // just opened: read its numbers too
             if (asked != page) { Poll(); return; } // the page changed meanwhile and needs its own fields
             if (busy) return; // do not flip controls back while a change is on its way
             foreach (Action<Dictionary<string, string>> act in onStatus.ToList()) act(s);
@@ -484,6 +505,7 @@ namespace ZteClient
         void Snack(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
+            if (PanelOpen) PanelNote(text);
             snackText.Text = text;
             snack.Visibility = Visibility.Visible;
             snackTimer.Stop();
@@ -493,6 +515,7 @@ namespace ZteClient
         void ToggleData()
         {
             bool off = connected;
+            offByUser = off;
             Do(off ? "Mobile data disconnected" : "Mobile data connecting", delegate { api.Set(off ? "DISCONNECT_NETWORK" : "CONNECT_NETWORK", "notCallback", "true"); });
         }
 

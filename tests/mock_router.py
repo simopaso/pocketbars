@@ -150,6 +150,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = dict(parse_qsl(u.query))
         if u.path == "/_log": self.answer(S.log); S.log = []; return
+        if u.path == "/_release": return self.answer({"tag_name": "v9.8.7", "html_url": "http://example.invalid/"})
         if u.path == "/_expire": S.cookie = None; return self.answer({})
         if u.path == "/img/qr.png": return self.answer(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQAAAABazTCJAAAADElEQVR4nGNgaGAAAAGEAIFBf+qRAAAAAElFTkSuQmCC"), kind="image/png")
         if "index.html" not in self.headers.get("Referer", ""): return self.answer({})

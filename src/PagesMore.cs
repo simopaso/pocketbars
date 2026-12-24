@@ -126,13 +126,13 @@ namespace ZteClient
             TextBlock total = Ui.Text(Format.Size(rx + tx), "Headline");
             Border usage = Ui.Card(Heading("This month"), total, limited ? new WavyProgress { Value = share } : null,
                 Ui.Text(limited ? (share * 100).ToString("0") + "% of " + (byTime ? hours + " hours" : Format.Size(limit)) + " used" : "No limit set", "Hint"),
-                Fact("Downloaded", Format.Size(rx)), Fact("Uploaded", Format.Size(tx)), Fact("Time online", Format.Duration(seconds)),
+                Fact("Downloaded", Format.Size(rx)), Fact("Uploaded", Format.Size(tx)), Fact("Time online", Format.Duration(seconds)), Fact("At this pace", PaceText(d)),
                 Ui.Buttons(Ui.Button("Correct usage", "Tonal", delegate { CorrectUsage(rx + tx, seconds, reload); }),
                     Ui.Button("Reset to zero", "TextButton", delegate
                     {
                         Confirm("Reset this month's counters?", "Data and time used start again from zero. Your operator's own counter is not affected.", "Reset", true, delegate
                         {
-                            Do("Counters reset", delegate { api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "data", "time", "0", "data", "0"); api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "time", "time", "0", "data", "0"); }, reload);
+                            Do("Counters reset", delegate { api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "data", "time", "0", "data", "0"); api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "time", "time", "0", "data", "0"); }, delegate { counters.Days.Clear(); reload(); });
                         });
                     })));
 
@@ -167,7 +167,35 @@ namespace ZteClient
                         "flux_data_volume_limit_switch", on.IsChecked == true ? "1" : "0", "notify_deviceui_enable", "0" });
                     Do("Data limit saved", delegate { api.Set("DATA_LIMIT_SETTING", p.ToArray()); }, reload);
                 }));
-            return Ui.Stack(0, usage, plan);
+            return Ui.Stack(0, usage, TypicalDayCard(), plan);
+        }
+
+        /// <summary>Which hours of the day use the most data.</summary>
+        Border TypicalDayCard()
+        {
+            double[][] day = Period.TypicalDay(usage.Hours, DateTime.UtcNow);
+            if (usage.Hours.All().Count() < 24) return Ui.Card(Heading("A typical day"), Ui.Text("Shows which hours use the most data, once the app has been running for 24 hours in total.", "Hint"));
+            UsageGraph graph = new UsageGraph { Height = 80 };
+            Action refresh;
+            StackPanel legend = UsageLegend(graph, "Average data use by hour", delegate { return day; }, out refresh, null, (i, n) => i.ToString("00") + ":00", "Average");
+            refresh();
+            int top = Enumerable.Range(0, 24).OrderByDescending(i => day[i] == null ? 0 : day[i][0] + day[i][1]).First();
+            return Ui.Card(GraphHead("A typical day", legend), graph, Axis(new[] { "00:00", "12:00", "24:00" }),
+                Ui.Text("Most data is used between " + top.ToString("00") + ":00 and " + ((top + 1) % 24).ToString("00") + ":00. Based on the last 30 days, while this app was running.", "Hint"));
+        }
+
+        Border WarningsCard()
+        {
+            StackPanel rows = Ui.Stack(4, Heading("Warnings"));
+            foreach (string[] w in new[] { new[] { "battery", "Low battery", "When the router has 20% left and is not charging." }, new[] { "drop", "Lost connection", "When the router loses its mobile connection." },
+                new[] { "device", "New devices", "When a device joins for the first time." }, new[] { "data", "Data running out", "When your data would not last the month. Needs a limit on the Data usage page." } })
+            {
+                string kind = w[0];
+                CheckBox box = Ui.Switch(!settings.Quiet.Contains(kind));
+                box.Click += delegate { if (box.IsChecked == true) settings.Quiet.Remove(kind); else settings.Quiet.Add(kind); Snack(settings.Save()); };
+                rows.Children.Add(Ui.Item(w[1], w[2], box));
+            }
+            return Ui.Card(rows);
         }
 
         async void CorrectUsage(double bytes, double seconds, Action reload)
@@ -183,7 +211,7 @@ namespace ZteClient
             {
                 if (newData != oldData) api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "data", "time", "0", "data", Math.Round(Format.Number(newData) * 1073741824).ToString("0", c));
                 if (newTime != oldTime) api.Set("FLOW_CALIBRATION_MANUAL", "calibration_way", "time", "time", Math.Round(Format.Number(newTime) * 3600).ToString("0", c), "data", "0");
-            }, reload);
+            }, delegate { counters.Days.Clear(); reload(); });
         }
 
         // ---------------------------------------------------------------- Power
@@ -577,7 +605,8 @@ namespace ZteClient
                 Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("All show the network and change colour with the signal: green is good, amber weak and red poor. Pixel has large bars like a Pixel phone.", "Hint")),
                 Ui.Card(Heading("Notification area"), Ui.Item("Start and stop with the hotspot", "The icon appears when this PC connects to the router and disappears when it leaves.", follow),
                     Ui.Item("Start with Windows", "Only the signal icon shows until you click it.", start),
-                    Ui.Text("Closing the window keeps the icon running. To quit, right-click the icon and choose Exit.", "Hint")),
+                    Ui.Text("Click the icon for a small panel, or double-click it for this window. Closing the window keeps the icon running. To quit, right-click the icon and choose Exit.", "Hint")),
+                WarningsCard(),
                 Ui.Card(Heading("Login"), Fact("Router address", settings.Address), Fact("Password", settings.Password == null ? "Not saved" : "Saved, encrypted for your Windows account"),
                     Ui.Buttons(Ui.Button("Log in again", "Tonal", async delegate { if (await AskLogin(null)) GoTo("app"); }), Ui.Button("Forget password", "TextButton", delegate
                     {
@@ -588,7 +617,7 @@ namespace ZteClient
                         Task.Run(delegate { old.Logout(); });
                         Snack(error ?? "Password forgotten");
                         GoTo("app");
-                    }))));
+                    }))), AboutCard());
         }
     }
 }

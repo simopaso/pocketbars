@@ -19,7 +19,7 @@ namespace ZteClient
         /// <summary>"letters", "pill" or "pixel".</summary>
         public string Style { set { style = value; if (redraw != null) redraw(); } }
 
-        public Tray(Action open, Action toggleData, Action exit)
+        public Tray(Action open, Action panel, Action toggleData, Action exit)
         {
             ContextMenuStrip menu = new ContextMenuStrip();
             ToolStripMenuItem first = new ToolStripMenuItem("Open", null, delegate { open(); });
@@ -27,7 +27,8 @@ namespace ZteClient
             data.Click += delegate { toggleData(); };
             menu.Items.AddRange(new ToolStripItem[] { status, new ToolStripSeparator(), first, data, new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, delegate { exit(); }) });
             icon.ContextMenuStrip = menu;
-            icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) open(); };
+            icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) panel(); };
+            icon.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) open(); };
             icon.BalloonTipClicked += delegate { open(); };
             Update("", 0, false, "ZTE Router - connecting", false);
         }

@@ -150,13 +150,8 @@ namespace ZteClient
             Border update = Ui.Card(Ui.Item("Router update available", "New software is ready to install.", Ui.Button("Open", "Tonal", delegate { GoTo("router"); })));
             update.Visibility = Visibility.Collapsed;
 
-            UsageGraph graph = new UsageGraph { Height = 96 };
-            Action showUsage;
-            Border usageCard = Ui.Card(GraphHead("Last hour", UsageLegend(graph, "Data used", delegate { return usage.LastHour(DateTime.UtcNow); }, out showUsage)), graph, HourAxis());
-            showUsage();
             onStatus.Add(s =>
             {
-                showUsage();
                 string g = Format.Generation(V(s, "network_type"));
                 int level = (int)Format.Number(V(s, "signalbar"));
                 generation.Text = g == "" ? "\u2014" : g;
@@ -185,9 +180,9 @@ namespace ZteClient
                 update.Visibility = v == "1" || v == "version_has_new_critical_software" || v == "version_has_new_optional_software" ? Visibility.Visible : Visibility.Collapsed;
             });
 
-            return Ui.Stack(0, heroCard, update,
+            return Ui.Stack(0, heroCard, NewVersionCard(), update,
                 Ui.Columns(Tile("Download", down, null, null), Tile("Upload", up, null, null), Tile("Battery", battery, charging, "power")),
-                Ui.Columns(Tile("Wi-Fi devices", devices, null, "devices"), Tile("Unread messages", messages, null, "messages"), Tile("This month", used, Ui.Stack(4, usedHint, quota), "data")), usageCard);
+                Ui.Columns(Tile("Wi-Fi devices", devices, null, "devices"), Tile("Unread messages", messages, null, "messages"), Tile("This month", used, Ui.Stack(4, usedHint, quota), "data")), UsageCard());
         }
 
         static DockPanel GraphHead(string title, UIElement legend)
@@ -199,36 +194,62 @@ namespace ZteClient
             return p;
         }
 
-        static Grid HourAxis()
+        static Grid HourAxis() { return Axis(Period.Axis("hour")); }
+
+        static Grid Axis(string[] names)
         {
             Grid g = new Grid();
-            g.Children.Add(Ui.Text("60 min ago", "Hint"));
-            foreach (string s in new[] { "30 min ago", "Now" })
+            for (int i = 0; i < 3; i++)
             {
-                TextBlock t = Ui.Text(s, "Hint");
-                t.HorizontalAlignment = s == "Now" ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+                TextBlock t = Ui.Text(names[i], "Hint");
+                t.HorizontalAlignment = new[] { HorizontalAlignment.Left, HorizontalAlignment.Center, HorizontalAlignment.Right }[i];
                 g.Children.Add(t);
             }
             return g;
         }
 
+        /// <summary>The period shown by the graphs that offer a choice.</summary>
+        string period = "hour";
+
+        /// <summary>A graph with its caption, a choice of period and an axis that follows it.</summary>
+        Border PeriodCard(string title, UIElement legend, FrameworkElement graph, double gutter, Action refresh)
+        {
+            ContentControl axis = new ContentControl { Focusable = false, Margin = new Thickness(gutter, 0, 0, 0) };
+            Action show = delegate { axis.Content = Axis(Period.Axis(period)); refresh(); };
+            Segments choice = new Segments("Period", new Choice("Hour", "hour"), new Choice("Day", "day"), new Choice("Week", "week"), new Choice("Month", "month")) { Value = period };
+            choice.Picked = v => { period = v; show(); };
+            show();
+            onStatus.Add(s => refresh());
+            return Ui.Card(GraphHead(title, legend), graph, axis, choice);
+        }
+
+        Border UsageCard()
+        {
+            UsageGraph graph = new UsageGraph { Height = 96 };
+            Action refresh;
+            StackPanel legend = UsageLegend(graph, "Data used", delegate { return Period.Read(period, usage, usage.Hours, DateTime.UtcNow); }, out refresh, null, (i, n) => Period.Name(period, i, n));
+            return PeriodCard("Data used", legend, graph, 0, refresh);
+        }
+
         static string MinuteName(int minute) { return DateTime.Now.AddMinutes(minute - History.Minutes + 1).ToString("t"); }
 
         /// <summary>Totals beside a usage graph, or the numbers of the minute under the mouse. "refresh" redraws both.</summary>
-        static StackPanel UsageLegend(UsageGraph graph, string name, Func<double[][]> read, out Action refresh, Func<double[][]> scaleTo = null)
+        static StackPanel UsageLegend(UsageGraph graph, string name, Func<double[][]> read, out Action refresh, Func<double[][]> scaleTo = null, Func<int, int, string> partName = null, string whole = null)
         {
             TextBlock when = Ui.Text("", "Hint"), down = Ui.Text("", "Body"), up = Ui.Text("", "Body");
             int minute = -1;
             Action show = delegate
             {
-                double[][] hour = read(), all = hour.Where(m => m != null).ToArray(), shown = minute < 0 ? all : new[] { hour[minute] }.Where(m => m != null).ToArray();
+                double[][] hour = read();
+                if (minute >= hour.Length) minute = -1;
+                double[][] all = hour.Where(m => m != null).ToArray(), shown = minute < 0 ? all : new[] { hour[minute] }.Where(m => m != null).ToArray();
                 double[] top = (scaleTo == null ? all : scaleTo()).DefaultIfEmpty(new double[2]).ToArray().Aggregate(new double[2], (x, m) => new[] { Math.Max(x[0], m[0]), Math.Max(x[1], m[1]) });
                 graph.Scale(top[0], top[1]);
                 graph.Data = hour;
-                when.Text = minute < 0 ? "Total" : MinuteName(minute);
+                when.Text = minute < 0 ? whole ?? "Total" : partName == null ? MinuteName(minute) : partName(minute, hour.Length);
                 down.Text = shown.Length == 0 ? "\u2014" : Format.Size(shown.Sum(m => m[0])) + " down";
                 up.Text = shown.Length == 0 ? "\u2014" : Format.Size(shown.Sum(m => m[1])) + " up";
-                AutomationProperties.SetName(graph, name + " in the last hour: " + Format.Size(all.Sum(m => m[0])) + " down, " + Format.Size(all.Sum(m => m[1])) + " up");
+                AutomationProperties.SetName(graph, name + ", " + when.Text + ": " + Format.Size(all.Sum(m => m[0])) + " down, " + Format.Size(all.Sum(m => m[1])) + " up");
             };
             graph.Hovered = i => { minute = i; show(); };
             refresh = show;
@@ -236,27 +257,35 @@ namespace ZteClient
             return Ui.Row(16, when, Ui.Row(6, Dot("Primary"), down), Ui.Row(6, Dot("Tertiary"), up));
         }
 
-        Border SignalCard()
+        Border SignalCard(Action findSpot)
         {
             SignalGraph graph = new SignalGraph { Height = 110, Gutter = 44 };
-            Grid axis = HourAxis();
-            axis.Margin = new Thickness(graph.Gutter, 0, 0, 0);
             TextBlock text = Ui.Text("", "Body");
-            int minute = -1;
+            int part = -1;
             Action show = delegate
             {
-                double[][] hour = signal.LastHour(DateTime.UtcNow);
-                double[] dbm = hour.Where(m => m != null).Select(m => m[0] / m[1]).ToArray();
-                graph.Data = hour;
+                double[][] all = Period.Read(period, signal, signal.Hours, DateTime.UtcNow);
+                if (part >= all.Length) part = -1;
+                double[] dbm = all.Where(m => m != null).Select(m => m[0] / m[1]).ToArray();
+                graph.Data = all;
                 Func<double, string> name = v => Math.Round(v) + " dBm";
                 string summary = dbm.Length == 0 ? "No signal yet" : "Now " + Dbm(last) + " dBm, lowest " + name(dbm.Min()) + ", highest " + name(dbm.Max());
-                text.Text = minute < 0 ? summary : MinuteName(minute) + "  " + (hour[minute] == null ? "\u2014" : name(hour[minute][0] / hour[minute][1]));
-                AutomationProperties.SetName(graph, "Signal in the last hour. " + summary);
+                text.Text = part < 0 ? summary : Period.Name(period, part, all.Length) + "  " + (all[part] == null ? "\u2014" : name(all[part][0] / all[part][1]));
+                AutomationProperties.SetName(graph, "Signal in the last " + period + ". " + summary);
             };
-            graph.Hovered = i => { minute = i; show(); };
-            show();
-            onStatus.Add(s => show());
-            return Ui.Card(GraphHead("Signal, last hour", text), graph, axis);
+            graph.Hovered = i => { part = i; show(); };
+            Border card = PeriodCard("Signal", text, graph, graph.Gutter, show);
+            StackPanel rows = (StackPanel)card.Child;
+            Button find = Ui.Button("Find the best spot", "Tonal", findSpot);
+            Segments choice = (Segments)rows.Children[3];
+            rows.Children.Remove(choice);
+            DockPanel last_ = new DockPanel { Margin = choice.Margin, LastChildFill = true };
+            choice.Margin = new Thickness(0);
+            DockPanel.SetDock(find, Dock.Right);
+            last_.Children.Add(find);
+            last_.Children.Add(choice);
+            rows.Children.Add(last_);
+            return card;
         }
 
         static string Dbm(Dictionary<string, string> s)
@@ -290,7 +319,11 @@ namespace ZteClient
 
         FrameworkElement NetworkPage()
         {
-            return Ui.Stack(0, SignalCard(), Section(delegate
+            ContentControl top = new ContentControl { Focusable = false };
+            Action showSignal = null;
+            showSignal = delegate { top.Content = SignalCard(delegate { top.Content = SpotCard(showSignal); }); };
+            showSignal();
+            return Ui.Stack(0, top, Section(delegate
             {
                 Dictionary<string, string> d = Read("network_net_select", "network_net_select_mode", "m_netselect_save", "ppp_status");
                 Merge(d, api.GetObject("ConnectionMode"));

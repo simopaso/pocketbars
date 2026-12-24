@@ -181,10 +181,12 @@ namespace ZteClient
             }).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
-        /// <summary>MAC addresses of the devices that are connected now. Does not need a login.</summary>
-        public HashSet<string> GetConnected()
+        /// <summary>MAC address and name of the devices that are connected now. Does not need a login.</summary>
+        public Dictionary<string, string> GetConnected()
         {
-            return new HashSet<string>(new[] { "station_list", "lan_station_list" }.SelectMany(x => GetList(x, x)).Select(d => Val(d, "mac_addr")).Where(m => m != ""), StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Dictionary<string, string> d in new[] { "station_list", "lan_station_list" }.SelectMany(x => GetList(x, x))) if (Val(d, "mac_addr") != "") all[Val(d, "mac_addr")] = Val(d, "hostname");
+            return all;
         }
 
         public WifiInfo GetWifi()

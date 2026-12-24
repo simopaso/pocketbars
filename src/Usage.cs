@@ -1,4 +1,4 @@
-// The last hour, minute by minute: data use and signal, and the graphs that show them.
+// Data use, signal and connected devices over time, and the graphs that show them.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,41 +8,52 @@ using System.Windows.Media;
 
 namespace ZteClient
 {
-    /// <summary>A pair of numbers for each of the last 60 minutes. The router keeps no history, so this fills up while the app runs.</summary>
+    /// <summary>A pair of numbers for each minute (or hour) of the recent past. The router keeps no history, so this fills up while the app runs.</summary>
     class History
     {
         public const int Minutes = 60;
-        readonly Dictionary<long, double[]> minutes = new Dictionary<long, double[]>();
+        readonly long slot;
+        readonly int keep;
+        readonly Dictionary<long, double[]> values = new Dictionary<long, double[]>();
         protected DateTime LastTime = DateTime.MinValue;
 
-        static long Minute(DateTime utc) { return utc.Ticks / TimeSpan.TicksPerMinute; }
+        public History(int minutesPerSlot = 1, int slotsToKeep = Minutes) { slot = minutesPerSlot * TimeSpan.TicksPerMinute; keep = slotsToKeep; }
 
-        protected void Record(DateTime utc, double a, double b)
+        public void Record(DateTime utc, double a, double b)
         {
-            long now = Minute(utc);
+            long now = utc.Ticks / slot;
             double[] m;
-            if (!minutes.TryGetValue(now, out m))
+            if (!values.TryGetValue(now, out m))
             {
-                minutes[now] = m = new double[2];
-                foreach (long old in minutes.Keys.Where(k => k <= now - Minutes || k > now).ToList()) minutes.Remove(old);
+                values[now] = m = new double[2];
+                foreach (long old in values.Keys.Where(k => k <= now - keep || k > now).ToList()) values.Remove(old);
             }
             m[0] += a;
             m[1] += b;
         }
 
-        /// <summary>The last 60 minutes, oldest first. Null where the app was not watching.</summary>
-        public double[][] LastHour(DateTime utc)
+        public void Load(DateTime utc, double[] value) { values[utc.Ticks / slot] = value; }
+
+        /// <summary>Everything that is kept, by start time (UTC).</summary>
+        public IEnumerable<KeyValuePair<DateTime, double[]>> All() { return values.OrderBy(v => v.Key).Select(v => new KeyValuePair<DateTime, double[]>(new DateTime(v.Key * slot, DateTimeKind.Utc), v.Value)); }
+
+        /// <summary>The last values, oldest first. Null where the app was not watching.</summary>
+        public double[][] Last(DateTime utc, int count)
         {
-            long now = Minute(utc);
+            long now = utc.Ticks / slot;
             double[] m;
-            return Enumerable.Range(0, Minutes).Select(i => minutes.TryGetValue(now - Minutes + 1 + i, out m) ? m : null).ToArray();
+            return Enumerable.Range(0, count).Select(i => values.TryGetValue(now - count + 1 + i, out m) ? m : null).ToArray();
         }
+
+        public double[][] LastHour(DateTime utc) { return Last(utc, Minutes); }
     }
 
     /// <summary>Bytes down and up per minute.</summary>
     class UsageHistory : History
     {
         double lastDown, lastUp;
+        /// <summary>The same per hour, for two months.</summary>
+        public readonly History Hours = new History(60, 24 * 62);
 
         /// <summary>Takes the router's running totals and records how much they grew.</summary>
         public void AddTotals(DateTime utc, double down, double up)
@@ -50,7 +61,7 @@ namespace ZteClient
             double seconds = (utc - LastTime).TotalSeconds, d = down - lastDown, u = up - lastUp;
             LastTime = utc; lastDown = down; lastUp = up;
             // Skip long gaps, a new month, and counters that were set by hand (faster than any mobile network).
-            if (seconds > 0 && seconds <= 60 && d >= 0 && u >= 0 && d + u <= seconds * 1e9) Record(utc, d, u);
+            if (seconds > 0 && seconds <= 60 && d >= 0 && u >= 0 && d + u <= seconds * 1e9) { Record(utc, d, u); Hours.Record(utc, d, u); }
         }
 
         /// <summary>The next reading starts afresh, for example because the counters are being changed.</summary>
@@ -60,7 +71,8 @@ namespace ZteClient
     /// <summary>Signal strength in dBm, stored as sum and count.</summary>
     class SignalHistory : History
     {
-        public void Add(DateTime utc, double dbm) { if (dbm < 0) Record(utc, dbm, 1); }
+        public readonly History Hours = new History(60, 24 * 62);
+        public void Add(DateTime utc, double dbm) { if (dbm < 0) { Record(utc, dbm, 1); Hours.Record(utc, dbm, 1); } }
     }
 
     /// <summary>How often a device was connected when the app looked, stored as hits and looks.</summary>
@@ -69,7 +81,7 @@ namespace ZteClient
         public void Add(DateTime utc, bool connected) { Record(utc, connected ? 1 : 0, 1); }
     }
 
-    /// <summary>Sixty minutes side by side; tells which one is under the mouse.</summary>
+    /// <summary>Equal parts of a period side by side, usually sixty minutes; tells which one is under the mouse.</summary>
     abstract class HourGraph : FrameworkElement
     {
         protected double[][] Hour = new double[History.Minutes][];
@@ -81,11 +93,11 @@ namespace ZteClient
 
         protected HourGraph()
         {
-            MouseMove += (s, e) => Point(Math.Min(History.Minutes - 1, Math.Max(0, (int)((e.GetPosition(this).X - Gutter) / Math.Max(1, ActualWidth - Gutter) * History.Minutes))));
+            MouseMove += (s, e) => Point(Math.Min(Hour.Length - 1, Math.Max(0, (int)((e.GetPosition(this).X - Gutter) / Math.Max(1, ActualWidth - Gutter) * Hour.Length))));
             MouseLeave += delegate { Point(-1); };
         }
 
-        public double[][] Data { set { Hour = value; InvalidateVisual(); } }
+        public double[][] Data { set { Hour = value; if (Hover >= Hour.Length) Hover = -1; InvalidateVisual(); } }
 
         void Point(int i)
         {
@@ -111,7 +123,7 @@ namespace ZteClient
         protected override void OnRender(DrawingContext dc)
         {
             const double gap = 2;
-            double w = ActualWidth, h = ActualHeight, step = w / History.Minutes, bar = Math.Max(2, step - 3), room = Math.Min(14, h / 4);
+            double w = ActualWidth, h = ActualHeight, step = w / Hour.Length, bar = Math.Min(28, Math.Max(2, step - 3)), room = Math.Min(14, h / 4);
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // so the mouse is noticed between bars
             double down = Math.Max(1, topDown), up = Math.Max(1, topUp);
             // A quiet direction still gets a little room.
@@ -140,7 +152,7 @@ namespace ZteClient
 
         protected override void OnRender(DrawingContext dc)
         {
-            double w = ActualWidth, h = ActualHeight, step = (w - Gutter) / History.Minutes;
+            double w = ActualWidth, h = ActualHeight, step = (w - Gutter) / Hour.Length;
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
             Func<double, double> y = dbm => Math.Round(4 + (h - 8) * (Top - Math.Min(Top, Math.Max(Bottom, dbm))) / (Top - Bottom), 1);
             Pen grid = new Pen(Brush("OutlineVariant"), 1);
@@ -179,7 +191,7 @@ namespace ZteClient
     {
         protected override void OnRender(DrawingContext dc)
         {
-            double w = ActualWidth, h = ActualHeight, step = w / History.Minutes, mid = h / 2;
+            double w = ActualWidth, h = ActualHeight, step = w / Hour.Length, mid = h / 2;
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
             Brush rest = Brush("OutlineVariant"), primary = Brush("Primary");
             Func<int, int> kind = k => Hour[k] == null ? 0 : Hour[k][0] == 0 ? 1 : 2;

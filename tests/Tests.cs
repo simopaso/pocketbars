@@ -25,7 +25,7 @@ namespace ZteClient
         static int Main(string[] a)
         {
             root = "127.0.0.1:" + a[1]; // "live" takes a router address instead
-            try { if (a[0] == "api") Api(); else if (a[0] == "live") Live(a[1], a[2]); else Pages(a[2], a[0]); }
+            try { if (a[0] == "api") { Logic(); Api(); } else if (a[0] == "live") Live(a[1], a[2]); else Pages(a[2], a[0]); }
             catch (Exception ex) { failed++; Console.WriteLine("CRASH " + ex); }
             Console.WriteLine(a[0] + ": " + passed + " passed, " + failed + " failed");
             return failed;
@@ -208,11 +208,56 @@ namespace ZteClient
             Wait(250);
         }
 
+        static void Logic()
+        {
+            DateTime t = new DateTime(2026, 3, 4, 12, 0, 0, DateTimeKind.Utc);
+            Watch w = new Watch();
+            Check("battery warns once", !w.BatteryLow(21, false) && w.BatteryLow(20, false) && !w.BatteryLow(15, false) && !w.BatteryLow(18, true) && w.BatteryLow(19, false) && !w.BatteryLow(0, false));
+            Check("no drop before a connection", !w.Dropped(t, false, false) && !w.Dropped(t.AddMinutes(1), false, false));
+            w.Dropped(t, true, false);
+            Check("drop after 15 seconds, once", !w.Dropped(t.AddSeconds(3), false, false) && !w.Dropped(t.AddSeconds(12), false, false) && w.Dropped(t.AddSeconds(18), false, false) && !w.Dropped(t.AddSeconds(40), false, false));
+            w.Dropped(t, true, false); w.Dropped(t.AddSeconds(3), false, true);
+            Check("no drop warning when asked for", !w.Dropped(t.AddSeconds(30), false, false) && !w.Dropped(t.AddSeconds(60), false, false));
+            w.Dropped(t, true, false); w.Lost();
+            Check("no drop warning after leaving", !w.Dropped(t.AddSeconds(30), false, false) && !w.Dropped(t.AddSeconds(60), false, false));
+
+            Counters c = new Counters();
+            c.Add(t, 1e9);
+            Check("pace needs a day", c.Pace(t.AddHours(20), 2e9) == -1 && Math.Abs(c.Pace(t.AddDays(2), 5e9) - 2e9) < 1);
+            for (int i = 1; i < 20; i++) c.Add(t.AddDays(i), 1e9 * (i + 1));
+            Check("a week of counters", c.Days.Count == 8 && Math.Abs(c.Pace(t.AddDays(19), 20e9) - 1e9) < 1);
+            c.Add(t.AddDays(20), 5e6);
+            Check("counters restart with the month", c.Days.Count == 1);
+            Check("month start", Counters.NextStart(new DateTime(2026, 1, 31), 31) == new DateTime(2026, 2, 28) && Counters.NextStart(new DateTime(2026, 12, 5), 1) == new DateTime(2027, 1, 1) && Counters.NextStart(new DateTime(2026, 5, 3), 10) == new DateTime(2026, 5, 10) && Counters.NextStart(new DateTime(2026, 5, 3), 0) == new DateTime(2026, 6, 1));
+
+            UsageHistory u = new UsageHistory();
+            DateTime noon = DateTime.Now.Date.AddHours(12).ToUniversalTime();
+            for (int i = 40; i >= 0; i--) { u.Hours.Load(noon.AddDays(-i), new[] { 100.0 + i, 10 }); u.Hours.Load(noon.AddDays(-i).AddHours(1), new[] { 50.0, 5 }); }
+            double[][] week = Period.Read("week", u, u.Hours, noon.AddHours(3)), month = Period.Read("month", u, u.Hours, noon.AddHours(3)), day = Period.Read("day", u, u.Hours, noon.AddHours(3));
+            Check("week and month", week.Length == 7 && week[6][0] == 150 && week[0][0] == 156 && month.Length == 30 && month[0][0] == 179 && month.All(m => m[1] == 15));
+            Check("day", day.Length == 24 && day.Count(m => m != null) == 2 && day[20][0] == 100 && day[21][0] == 50);
+            double[][] typical = Period.TypicalDay(u.Hours, noon.AddHours(3));
+            Check("typical day", typical.Count(m => m != null) == 2 && typical[13][0] == 50 && typical[12][1] == 10);
+            for (int i = 0; i < 24 * 200; i++) u.Hours.Record(noon.AddHours(i), 1, 1);
+            Check("old hours are dropped", u.Hours.All().Count() == 24 * 62);
+
+            Check("history size limit", Shell.Limit(Enumerable.Repeat("12345678", 100).ToList(), 95).Count == 9 && Shell.Limit(Enumerable.Repeat(new string('x', 1022), 60000).ToList(), 25 * 1024 * 1024).Sum(l => l.Length + 2) == 25 * 1024 * 1024);
+
+            Func<string, string> pick = tag => Updates.Pick("{\"tag_name\":\"" + tag + "\"}", new Version(1, 1, 0, 0));
+            Check("newer version", pick("v1.2.0") == "1.2.0" && pick("1.10.0") == "1.10.0" && pick("v1.1.0") == null && pick("v1.0.9") == null && pick("v2.0.0-beta") == null && Updates.Pick("not json", new Version(1, 0)) == null && Updates.Pick("[]", new Version(1, 0)) == null);
+            Updates.Address = "http://" + root + "/_release";
+            Check("version lookup", Updates.Newer() == "9.8.7");
+
+            List<Spot> spots = new List<Spot> { new Spot { Name = "Window", Network = "4G", Dbm = -84 }, new Spot { Name = "Shelf", Network = "4G", Dbm = -95 } };
+            Check("spots", Spot.Compare(spots, "4G", -80) == "4 dB better than the best so far (Window)." && Spot.Compare(spots, "4G", -95).StartsWith("11 dB weaker") && Spot.Compare(spots, "4G", -83).StartsWith("About the same") && Spot.Compare(spots, "5G", -70).StartsWith("First reading on 5G") && Spot.Compare(new List<Spot>(), "4G", -90).StartsWith("Save this spot"));
+        }
+
         /// <summary>Shows the home page of a real router. Only reads public status, never logs in.</summary>
         static void Live(string address, string folder)
         {
             root = address;
             Shell shell = Prepare(folder, "system");
+            Get<AppSettings>(shell, "settings").Updates = false;
             shell.Start(true);
             Wait(4000);
             Check("status arrives", Get<Dictionary<string, string>>(shell, "last").Count > 5);
@@ -229,6 +274,8 @@ namespace ZteClient
             Shell shell = new Shell();
             AppSettings settings = Get<AppSettings>(shell, "settings");
             settings.Address = root;
+            Updates.Address = "http://" + root + "/_release"; // never GitHub from a test
+            typeof(Shell).GetField("panelPlace", Any).SetValue(shell, new Point(-4000, 0));
             settings.Theme = theme;
             Window window = Get<Window>(shell, "window");
             window.ShowActivated = false;
@@ -288,6 +335,20 @@ namespace ZteClient
                 UsageHistory pc = Get<UsageHistory>(shell, "ownUsage");
                 for (int i = 0; i < 1200; i++) if (i < 160 || i > 350) pc.AddTotals(start.AddSeconds(i * 3), i * 9e4 + 3e6 * Math.Sin(i / 90.0), i * 1.5e4);
                 pc.Break();
+                // A month of made-up hours, with a day missing
+                for (int i = 720; i > 1; i--)
+                {
+                    DateTime at = DateTime.UtcNow.AddHours(-i);
+                    int hour = at.ToLocalTime().Hour;
+                    if (i > 200 && i < 225) continue;
+                    double busy = hour < 7 ? 2e6 : hour > 18 && hour < 23 ? 1.6e8 : 4e7;
+                    use.Hours.Load(at, new[] { busy * (1 + i % 5 * 0.3), busy * 0.12 });
+                    level.Hours.Load(at, new[] { -95 + 8 * Math.Sin(i / 9.0), 1 });
+                }
+                double month = 0;
+                Counters counters = Get<Counters>(shell, "counters");
+                month = counters.Days.Values.Last()[1];
+                counters.Days[DateTime.Now.Date.AddDays(-3)] = new[] { DateTime.UtcNow.AddDays(-3).Ticks, month - 6e9 };
                 string theme = part;
                 foreach (string id in Get<Dictionary<string, RadioButton>>(shell, "nav").Keys)
                 {
@@ -302,7 +363,27 @@ namespace ZteClient
                 }
             }
 
-            if (part != "clicks") { Call(shell, "Exit"); return; }
+            FieldInfo period = typeof(Shell).GetField("period", Any);
+            if (part != "clicks")
+            {
+                foreach (string p in new[] { "day", "week", "month" })
+                    foreach (string id in new[] { "home", "network" })
+                    {
+                        period.SetValue(shell, p);
+                        Call(shell, "GoTo", id);
+                        Wait(500);
+                        Picture((FrameworkElement)Get<ScrollViewer>(shell, "scroller").Content, folder + "/" + part + "-" + id + "-" + p + ".png", true);
+                    }
+                Get<List<Spot>>(shell, "spots").AddRange(new[] { new Spot { Name = "Shelf", Network = "4G", Dbm = -102 }, new Spot { Name = "Kitchen window", Network = "4G", Dbm = -86 }, new Spot { Name = "Balcony door", Network = "5G", Dbm = -93 } });
+                Click(view, "Find the best spot");
+                Wait(1500);
+                Picture((FrameworkElement)Get<ScrollViewer>(shell, "scroller").Content, folder + "/" + part + "-spot.png", true);
+                Call(shell, "TogglePanel");
+                Wait(700);
+                Picture((FrameworkElement)Get<Window>(shell, "panel").Content, folder + "/" + part + "-panel.png", false);
+                Call(shell, "Exit");
+                return;
+            }
 
             // Click through real controls and see what reaches the router
             Call(shell, "GoTo", "power");
@@ -344,6 +425,46 @@ namespace ZteClient
                 Check("icon style " + name, AppSettings.Load().IconStyle == name.ToLowerInvariant() && Get<string>(tray, "style") == name.ToLowerInvariant());
             }
 
+            // Warnings can be turned off, and the app tells about a newer version
+            Click(view, "Low battery");
+            Click(view, "Lost connection");
+            Check("warnings are saved", AppSettings.Load().Quiet.SetEquals(new[] { "battery", "drop" }));
+            Click(view, "Lost connection");
+            Check("warning back on", AppSettings.Load().Quiet.SetEquals(new[] { "battery" }));
+            Click(view, "Check now");
+            Wait(500);
+            Check("new version found", Get<string>(shell, "newVersion") == "9.8.7");
+            Click(view, "Look for new versions");
+            Check("version check can be turned off", !AppSettings.Load().Updates && Get<string>(shell, "newVersion") == null);
+
+            // Best spot: needs a few readings, then keeps a list
+            Call(shell, "GoTo", "network");
+            Wait(500);
+            Click(view, "Week");
+            Check("period is kept", Get<string>(shell, "period") == "week");
+            Click(view, "Find the best spot");
+            Check("signal is read faster", Get<DispatcherTimer>(shell, "timer").Interval.TotalSeconds == 1);
+            Wait(4500);
+            Click(view, "Save this spot");
+            List<Spot> spots = Get<List<Spot>>(shell, "spots");
+            Check("spot saved", spots.Count == 1 && spots[0].Dbm == -91 && spots[0].Name == "Spot 1" && spots[0].Network == "4G");
+            Click(view, "Done");
+            Wait(1300);
+            Check("normal pace again", Get<DispatcherTimer>(shell, "timer").Interval.TotalSeconds == 3);
+
+            // The panel from the icon
+            Call(shell, "TogglePanel");
+            Wait(700);
+            Window panel = Get<Window>(shell, "panel");
+            DependencyObject inside = (DependencyObject)panel.Content;
+            Check("panel shows the network", panel.IsVisible && Find<TextBlock>(inside).Any(x => x.Text == "Example Mobile"));
+            Sends("SET_BEARER_PREFERENCE", delegate { Click(inside, "5G"); Wait(600); }, "BearerPreference", "Only_5G");
+            Check("panel says what happened", Get<TextBlock>(shell, "panelNote").Text == "Network type changed");
+            Sends("CONNECT_NETWORK", delegate { Click(inside, "Connect"); Wait(600); });
+            Check("panel follows the connection", Find<Button>(inside).Any(b => b.Content as string == "Disconnect"));
+            Call(shell, "TogglePanel");
+            Check("panel closes", !panel.IsVisible);
+
             // Following the hotspot: gone without the router, back with it
             Call(shell, "GoTo", "home");
             FieldInfo api = typeof(Shell).GetField("api", Any);
@@ -356,6 +477,14 @@ namespace ZteClient
             Call(shell, "Poll");
             Wait(4500);
             Check("icon hides away from the router", !tray.Visible);
+            // While the icon is hidden, Windows shows no notifications for it
+            Dictionary<string, string> visitors = Get<HashSet<string>>(shell, "known").ToDictionary(m => m, m => "");
+            Check("first devices are known", visitors.Count == 3 && Get<string>(shell, "lastWarning") == null);
+            Call(shell, "CheckDevices", visitors);
+            Check("known devices are quiet", Get<string>(shell, "lastWarning") == null);
+            visitors["02:00:00:00:00:77"] = "Guest";
+            Call(shell, "CheckDevices", visitors);
+            Check("new device warning", (Get<string>(shell, "lastWarning") ?? "").Contains("Guest joined"));
             settings.FollowHotspot = false;
             Call(shell, "ShowIcon");
             Check("icon stays without the setting", tray.Visible);
@@ -368,6 +497,27 @@ namespace ZteClient
             Dictionary<string, PresenceHistory> seen = Get<Dictionary<string, PresenceHistory>>(shell, "devices");
             Check("devices are watched", seen.Count == 3 && seen.Values.All(x => x.LastHour(DateTime.UtcNow).Last(m => m != null)[0] > 0));
             Check("setting is saved", AppSettings.Load().FollowHotspot);
+
+            // The history survives a restart, and its file stays small even when full
+            string file = Environment.GetEnvironmentVariable("ZTE_ROUTER_DATA") + "/history.txt";
+            Get<UsageHistory>(shell, "usage").Hours.Load(DateTime.UtcNow.AddDays(-3), new[] { 123456789.5, 42 });
+            Call(shell, "SaveHistory");
+            DateTime written = File.GetLastWriteTimeUtc(file);
+            Shell again = new Shell();
+            Call(again, "LoadHistory");
+            Check("history survives", Get<UsageHistory>(again, "usage").Hours.All().Any(x => x.Value[0] == 123456789.5 && x.Value[1] == 42) && Get<HashSet<string>>(again, "known").SetEquals(Get<HashSet<string>>(shell, "known"))
+                && Get<SignalHistory>(again, "signal").All().Count() == Get<SignalHistory>(shell, "signal").All().Count() && Get<Counters>(again, "counters").Days.Count == 1 && Get<Dictionary<string, PresenceHistory>>(again, "devices").Count == Get<Dictionary<string, PresenceHistory>>(shell, "devices").Count);
+            Wait(4000);
+            Check("polling does not write", File.GetLastWriteTimeUtc(file) == written);
+            for (int i = 0; i < 5000; i++) Get<HashSet<string>>(again, "known").Add("02:00:00:00:" + i);
+            for (int i = 0; i < 24 * 90; i++) { Get<UsageHistory>(again, "usage").Hours.Record(DateTime.UtcNow.AddHours(i - 24 * 90), 123456789.123 + i, 98765.4321); Get<SignalHistory>(again, "signal").Hours.Record(DateTime.UtcNow.AddHours(i - 24 * 90), -123456.789, 1200); }
+            for (int d = 0; d < 32; d++) { PresenceHistory p = new PresenceHistory(); for (int i = 0; i < 60; i++) p.Add(DateTime.UtcNow.AddMinutes(i - 60), true); Get<Dictionary<string, PresenceHistory>>(again, "devices")["02:00:00:00:01:" + d] = p; }
+            Call(again, "SaveHistory");
+            Console.WriteLine("full history: " + new FileInfo(file).Length / 1024 + " KB");
+            Check("full history stays small", new FileInfo(file).Length < 1024 * 1024);
+            File.WriteAllText(file, "usage\tx\t1\t2\nrubbish\nusage-hours\t99999999999999999999\t1\t1\ndevice\t5\t1\t1\n");
+            Call(again, "LoadHistory");
+            Check("damaged history is skipped", true);
 
             // The colour follows the signal, and each level lights one more bar
             Func<int, bool, System.Drawing.Color> tone = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(1, 18); };

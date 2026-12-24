@@ -21,7 +21,7 @@ try {
     }
     $runs = foreach ($i in 0..3) {
         $env:ZTE_ROUTER_DATA = "$out\data-$($parts[$i])"
-        Remove-Item "$env:ZTE_ROUTER_DATA\settings.txt" -ErrorAction SilentlyContinue
+        Remove-Item "$env:ZTE_ROUTER_DATA\settings.txt", "$env:ZTE_ROUTER_DATA\history.txt" -ErrorAction SilentlyContinue
         $p = Start-Process "$out\ZteRouter.exe" "$($parts[$i]) $($ports[$i]) `"$out`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($parts[$i]).txt"
         $null = $p.Handle # keeps ExitCode readable
         $p
