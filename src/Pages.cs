@@ -286,7 +286,7 @@ namespace ZteClient
                 if (!current) Ui.Add(actions, Ui.Button("Use", "TextButton", delegate { Do("Access point changed", delegate { api.UseApn(apn); }, reload); }));
                 Ui.Add(actions, Ui.Button("Edit", "TextButton", delegate { EditApn(apn, reload); }));
                 if (!current) Ui.Add(actions, Ui.Button("Delete", "TextButton", delegate { Confirm("Delete " + apn.Name + "?", "The access point is removed from the router.", "Delete", true, delegate { Do("Access point deleted", delegate { api.DeleteApn(apn.Index); }, reload); }); }));
-                list.Children.Add(Ui.Item(a.Name + (current ? " (in use)" : ""), a.Address + ", " + a.PdpType, actions));
+                list.Children.Add(Ui.Item(a.Name + (current ? " (in use)" : ""), (a.Address == "" ? "" : a.Address + ", ") + a.PdpType, actions));
             }
             int next = state.Profiles.Count;
             return Ui.Card(Heading("Access point (APN)"),
