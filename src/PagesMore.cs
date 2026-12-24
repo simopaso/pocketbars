@@ -574,7 +574,7 @@ namespace ZteClient
                 ShowIcon();
             };
             return Ui.Stack(0, Ui.Card(Heading("Colours"), theme),
-                Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("Letters and Pill show the network and change colour with the signal. Pixel shows only signal bars, like a Pixel phone.", "Hint")),
+                Ui.Card(Heading("Icon style"), Ui.Row(24, style, preview), Ui.Text("All show the network and change colour with the signal: green is good, amber weak and red poor. Pixel has large bars like a Pixel phone.", "Hint")),
                 Ui.Card(Heading("Notification area"), Ui.Item("Start and stop with the hotspot", "The icon appears when this PC connects to the router and disappears when it leaves.", follow),
                     Ui.Item("Start with Windows", "Only the signal icon shows until you click it.", start),
                     Ui.Text("Closing the window keeps the icon running. To quit, right-click the icon and choose Exit.", "Hint")),

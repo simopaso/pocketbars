@@ -93,8 +93,9 @@ namespace ZteClient
                 int gap = Math.Max(1, size / 16);
                 if (style == "pixel")
                 {
-                    // Like the status bar of a Pixel phone: four rising bars in one colour.
-                    Bars(g, size, 4, (int)Math.Ceiling(level * 0.8), connected, lightTaskbar ? Color.FromArgb(24, 24, 24) : Color.White, faint, 0.28, size);
+                    // Four rising bars like on a Pixel phone. The text fills the corner above the short bars, so little is hidden.
+                    Bars(g, size, 4, (int)Math.Ceiling(level * 0.8), connected, tone, faint, 0.28, size);
+                    if (generation != "") Corner(g, generation, lightTaskbar ? Color.FromArgb(24, 24, 24) : Color.White, size);
                     return b;
                 }
                 if (style == "pill")
@@ -110,6 +111,28 @@ namespace ZteClient
                 Bars(g, size, 5, level, connected, tone, faint, 0.2, tallest);
             }
             return b;
+        }
+
+        /// <summary>The network name in the top left corner, with a clear edge that keeps it apart from the bars behind it.</summary>
+        static void Corner(Graphics g, string text, Color color, int size)
+        {
+            using (GraphicsPath path = new GraphicsPath())
+            using (FontFamily family = new FontFamily("Segoe UI"))
+            using (SolidBrush brush = new SolidBrush(color))
+            using (Pen edge = new Pen(Color.Transparent, Math.Max(2, size / 8f)) { LineJoin = LineJoin.Round })
+            using (Matrix m = new Matrix())
+            {
+                path.AddString(text, family, (int)FontStyle.Bold, 100, PointF.Empty, StringFormat.GenericTypographic);
+                RectangleF box = path.GetBounds();
+                float scaleY = (float)Math.Round(size * 0.5) / box.Height, scaleX = Math.Min(scaleY, size * 0.78f / box.Width);
+                m.Scale(scaleX, scaleY);
+                m.Translate(-box.X, -box.Y);
+                path.Transform(m);
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.DrawPath(edge, path);
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.FillPath(brush, path);
+            }
         }
 
         /// <summary>The network name, or a dash without one, as large as the space allows.</summary>

@@ -371,6 +371,10 @@ namespace ZteClient
 
             // The colour follows the signal, and each level lights one more bar
             Func<int, bool, System.Drawing.Color> tone = (l, on) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, on, false)) return b.GetPixel(1, 18); };
+            Func<int, int, int, System.Drawing.Color> pixel = (l, x, y) => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false, "pixel")) return b.GetPixel(x, y); };
+            Check("Pixel icon colours", new[] { pixel(5, 2, 17), pixel(2, 2, 17), pixel(1, 2, 17) }.Distinct().Count() == 3 && pixel(5, 17, 17) == pixel(5, 2, 17) && pixel(3, 17, 17) != pixel(3, 2, 17));
+            using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", 5, true, false, "pixel"))
+                Check("Pixel icon text", Enumerable.Range(0, 200).Count(i => b.GetPixel(i % 20, i / 20).ToArgb() == -1) > 15);
             Check("tray colours", new[] { tone(5, true), tone(2, true), tone(1, true), tone(5, false) }.Distinct().Count() == 4 && tone(3, true) == tone(5, true));
             Func<int, int> lit = l => { using (System.Drawing.Bitmap b = Tray.Draw(20, "4G", l, true, false)) return Enumerable.Range(0, 5).Count(i => b.GetPixel(1 + i * 4, 18).A == 255); };
             Check("tray bars", Enumerable.Range(0, 6).All(l => lit(l) == l));
